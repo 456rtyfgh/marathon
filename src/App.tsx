@@ -434,12 +434,15 @@ function Main() {
     if (!needAll) return NO_HIDDEN;
     const all = [...(hits ?? []), ...searchWithFixes(getAllIndex(), dq).hits];
     // 지역 묶음·구 칩으로 직접 좁힌 것은 '필터 때문에 안 보이는 대회'가 아니다 → 고른 지역 안의 대회만 센다
+    // 지도 구 칩은 고른 시·도 안의 다른 구만 뺀다 — 다른 시·도 대회는 지금처럼 '시·도 칩 때문에 안 보이는 대회'로 남긴다
     const inPick = (r: Race) =>
-      (!regionSet || regionSet.has(r)) && (!guNow || inGu(r, sidoHit!.sido!, guNow)) && (!placeGuNow || inGu(r, placeSido!, placeGuNow));
+      (!regionSet || regionSet.has(r)) &&
+      (!guNow || inGu(r, sidoHit!.sido!, guNow)) &&
+      (!placeGuNow || !matchesPlaces(r, isDomestic(r), places) || inGu(r, placeSido!, placeGuNow));
     // (그 지역 대회는 이름 일치 결과에 없어도 후보 — 목록의 기준과 같게)
     const pool = regionSet || guNow ? [...(regionSet ?? sidoHit!.races), ...all] : all;
     return hiddenRaces(regionSet || guNow || placeGuNow ? pool.filter(inPick) : pool, shownSet, todayKey);
-  }, [needAll, getAllIndex, hits, dq, shownSet, todayKey, regionSet, guNow, sidoHit, placeGuNow, placeSido]);
+  }, [needAll, getAllIndex, hits, dq, shownSet, todayKey, regionSet, guNow, sidoHit, placeGuNow, placeSido, places]);
   // 0개일 때 '혹시 이 대회인가요?' 는 전체에서도 없을 때만 (필터 탓이면 위 안내가 대신한다)
   const suggestions = useMemo(
     () => (shown === 0 && dq.trim() && hidden.total === 0 ? suggestRaces(searchIndex, dq, 3) : []),
