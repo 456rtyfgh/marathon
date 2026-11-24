@@ -18,6 +18,17 @@ const byId = new Map(races.map((r) => [r.id, r]));
 const idsOf = (set) => [...set].map((r) => r.id);
 const regionOf = (r) => (r.country_code === 'KR' ? (r.city_ko ?? '').split(' ')[0].split('·') : []);
 const inRegions = (list) => (r) => regionOf(r).some((x) => list.includes(x));
+// '하하하'(ㅎㅏㅎㅏㅎㅏ) 와 자모 1개만 다른 받침 없는 세 글자가 이름(빈칸 뺀 것)에 있는가 — 오타 단계가 거는 꼴
+const haha = (name) => {
+  const s = [...(name ?? '').replace(/[^가-힣]/g, '')].map((ch) => ch.charCodeAt(0) - 0xac00);
+  for (let i = 0; i + 3 <= s.length; i++) {
+    const w = s.slice(i, i + 3);
+    if (w.some((c) => c % 28 !== 0)) continue;
+    const diff = w.reduce((n, c) => n + (Math.floor(c / 588) !== 18 ? 1 : 0) + (Math.floor((c % 588) / 28) !== 0 ? 1 : 0), 0);
+    if (diff <= 1) return true;
+  }
+  return false;
+};
 
 // 행: q = 검색어, 나머지는 기대.
 //   ids   결과에 모두 있어야 하는 대회 id        only  결과가 정확히 이 id 들        not   하나도 없어야 하는 id
@@ -30,10 +41,12 @@ const ROWS = [
   { q: '호롤', ids: ['honolulu'], not: ['nyc', 'tokyo'], every: ['모두 호놀룰루', (r) => (r.city_ko ?? '').includes('호놀룰루')] },
   { q: '전라남도', min: 40, every: ['국내 전남·광주', inRegions(['전남', '광주'])], not: ['seoul-marathon'] },
   { q: '경상도', min: 100, every: ['국내 경북·경남·대구·부산·울산', inRegions(['경북', '경남', '대구', '부산', '울산'])], not: ['seoul-marathon'] },
-  { q: '한강짐런', zero: true },
+  // 처음엔 0개였으나 그 뒤 대회가 들어옴 → 그 대회만 (2026-11 데이터)
+  { q: '한강짐런', only: ['seoul-hangang-gymrun'] },
   { q: '뉴요', ids: ['nyc'], not: ['tokyo', 'honolulu'] },
-  { q: '파나코니아', only: ['bariloche-utmb-trail', 'patagonia-jeju-trail', 'patagonia-run-trail'] },
-  { q: '나눔레이스 서울', zero: true },
+  // 파타고니아 오타 → 바로 쓴 '파타고니아' 와 같은 결과 (기념품 '파타고니아 티셔츠' 대회 포함, 2026-11 데이터 6개)
+  { q: '파나코니아', same: '파타고니아', ids: ['bariloche-utmb-trail', 'patagonia-jeju-trail', 'patagonia-run-trail'], max: 6 },
+  { q: '나눔레이스 서울', only: ['seoul-nanum-race'] }, // 대회가 들어옴 (2026-11 데이터)
   { q: '경기국제', only: ['suwon-intl-half'] },
   { q: '대련', only: ['dalian'] },
   { q: '경주 동아 마라톤', only: ['gyeongju-intl'] },
@@ -41,7 +54,7 @@ const ROWS = [
   { q: '세계 6대 마라톤', same: '세계6대', min: 8, not: ['seoul-marathon', 'chuncheon', 'jtbc-seoul'] },
   { q: '새해 동계', zero: true },
   { q: 'newbq', zero: true, fixed: null },
-  { q: '교다', zero: true },
+  { q: '교다', only: ['gyoda-tekken-marathon'] }, // 사이타마 교다 대회가 들어옴 (2026-11 데이터)
   { q: 'rhvm', ids: ['asics-goprun'], fixed: '고프' },
   { q: '경주 동아', only: ['gyeongju-intl'] },
   { q: '국제동계', zero: true },
@@ -65,7 +78,7 @@ const ROWS = [
   // ── 오타·부분·별칭이 엉뚱한 대회에 안 걸리는지 ──
   { q: '하낭', same: '하남', min: 15 },
   { q: '치앙마에', only: ['chiangmai', 'chiangmai-utmb-trail'] },
-  { q: '샌프란시스커', only: ['bay-to-breakers', 'sf-marathon'] },
+  { q: '샌프란시스커', same: '샌프란시스코', ids: ['bay-to-breakers', 'sf-marathon'], max: 3 }, // 샌프란시스코 대회 3개 (2026-11 데이터)
   { q: '서울동아', only: ['seoul-marathon'] },
   { q: '경주동아', only: ['gyeongju-intl'] },
   { q: '월드메이저', same: '세계6대' },
@@ -91,9 +104,9 @@ const ROWS = [
   { q: 'nyc', ids: ['nyc'], fixed: null },
 
   // ── 접두어 과확장 방지: 글자 그대로 맞는 대회가 있으면 '쓰는 중인 글자' 로 더 넓히지 않는다 ──
-  { q: '하남', max: 21, not: ['ibusuki', 'hanamaki-ihatov-half'] },
+  { q: '하남', max: 22, not: ['ibusuki', 'hanamaki-ihatov-half'], every: ['모두 경기 하남', (r) => r.city_ko === '경기 하남'] },
   { q: '런', not: ['running-sakurajima'] },
-  { q: '고양', max: 8 }, // 나고야(고양 + 쓰는 중 글자) 까지 퍼지지 않는다
+  { q: '고양', max: 10, every: ['모두 경기 고양', (r) => r.city_ko === '경기 고양'] }, // 나고야(고양 + 쓰는 중 글자) 까지 퍼지지 않는다
   // 쓰는 중인 글자는 글자 그대로 맞는 게 없을 때 그대로 동작
   { q: '마랕', min: 100 },
   { q: '고구려마라', ids: ['goguryeo-seoul'] },
@@ -107,9 +120,12 @@ const ROWS = [
   { q: 'ㅋㅋㅋㅋ', zero: true, noSuggest: true },
   { q: 'qwerty', zero: true, noSuggest: true },
   // 줄이고 남는 게 짧은 조각이면 줄이지 않는다 (고치기 전: 하하하 → '하' 1527개, 1010 → '10' 1521개, nana → 'na' 395개, gogo → 'go' 107개, aaaa → 'aa' 22개, ㅇㅇㅇ → 'ㅇㅇ' 157개)
-  { q: '하하하', max: 2, not: ['seoul-marathon', 'busan-intl'] }, // 오타 단계의 하하호호마라톤 정도만
+  // 하하하 는 줄이면 '하' 한 글자라 줄이지 않고, 자모 6개라 오타 단계(자모 1개 차이)로 간다 →
+  // 이름(빈칸 뺀 것)에 '하하하' 와 자모 1개만 다른 세 글자가 있는 대회만 (하하호·마하하(오마하 하프)·라하하(프라하 하프)·하라하(구리하라 하프) …, 2026-11 데이터 8개)
+  { q: '하하하', ids: ['seoul-hahahoho-marathon'], max: 8, not: ['seoul-marathon', 'busan-intl'], every: ['이름에 하하하와 자모 1개 차이인 세 글자', (r) => haha(r.name_ko)] },
   { q: '1010', zero: true },
-  { q: 'nana', zero: true },
+  // 글자 그대로 nana 가 든 영문 이름만: Nanatsugama·Nanakusa·'Marina Navy'(빈칸을 빼면 mari-nana-vy) (2026-11 데이터)
+  { q: 'nana', only: ['saikai-city-nanatsugama-limestone', 'matsudo-nanakusa-marathon', 'maraton-marina-navy-marathon'] },
   { q: 'gogo', zero: true },
   { q: 'aaaa', zero: true },
   { q: 'ㅇㅇㅇ', zero: true, fixed: null },
@@ -282,7 +298,8 @@ const realListed = races.filter((r) => r.souvenir_status === 'listed' && r.souve
 if (realListed.length) {
   const bad = [];
   // 지명 낱말('완주 메달' 의 완주)은 일부러 기념품 글로 찾지 않으니 고르지 않는다
-  const placeSet = new Set(races.flatMap((r) => (r.city_ko ?? '').split(/[\s·]+/)));
+  // (검색의 지명 낱말과 같게 괄호·기호를 떼고 본다 — '무스탕(카그베니 출발)' 의 '출발' 도 지명 낱말이라 기념품 글로는 일부러 안 찾는다)
+  const placeSet = new Set(races.flatMap((r) => (r.city_ko ?? '').split(/[\s·,]+/).map((w) => w.replace(/[^가-힣a-z0-9]/gi, ''))));
   for (const r of realListed) {
     const word = r.souvenir_ko.match(/[가-힣]{2,}/g)?.find((w) => !placeSet.has(w));
     if (word && !idsOf(searchRaces(index, word)).includes(r.id)) bad.push(`${r.id}:${word}`);
