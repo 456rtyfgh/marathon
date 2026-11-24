@@ -58,6 +58,9 @@ const sidoOfToken = (tok: string) => {
   return undefined;
 };
 
+/** 지도 시·도 id('seoul') → 짧은 이름('서울'). 모르면 null */
+export const sidoKoOfId = (id: string): string | null => SIDOS.find((s) => s.id === id)?.ko ?? null;
+
 /** 시·도 이름 → 짧은 이름 ('충청북' → '충북'). 모르는 이름은 그대로 */
 const canonSido = (name: string) => SIDO_BY_NAME.get(name)?.ko ?? name;
 

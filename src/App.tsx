@@ -34,7 +34,7 @@ import { DISTANCE_BUCKETS, distancesFromSearch, matchesDistances, type DistanceB
 import { matchesPlaces, placeOf } from './lib/places';
 import { buildIndex, searchWithFixes, suggestRaces, type SearchDoc } from './lib/search';
 import { popularInfo, relatedChips } from './lib/relatedSearches';
-import { guChips as guChipsOf, inGu, regionHits } from './lib/regions';
+import { guChips as guChipsOf, inGu, regionHits, sidoKoOfId } from './lib/regions';
 import { usePopularSearches } from './lib/popularSearches';
 import { emptyKind, FEW_RESULTS, hiddenRaces, type Hidden } from './lib/outsideFilter';
 import SearchAssist from './components/SearchAssist';
@@ -336,6 +336,17 @@ function Main() {
   const regionSet = useMemo(() => (pickedRegion ? new Set(pickedRegion.races) : null), [pickedRegion]);
   const guNow = sidoHit && guChipList.some((c) => c.gu === regionNow.gu) ? regionNow.gu : null;
 
+  // 지도 숫자도 지금 상태 필터를 거친 대회로 센다 (범위는 MapSection 이 scope 로 거른다)
+  const mapRaces = useMemo(
+    () => (status.length ? upcomingRaces.filter((r) => matchesAnyStatus(r, info.get(r)!.status, status, today)) : upcomingRaces),
+    [upcomingRaces, info, status, today],
+  );
+  // 시·도 칩 줄 아래 구·시·군 칩: 국내 시·도를 딱 하나 골랐을 때만. 시·도가 바뀌면(onMapPlaces) 구 선택은 풀린다
+  const [placeGu, setPlaceGu] = useState<{ place: string; gu: string } | null>(null);
+  const placeSido = scope === 'kr' && places.length === 1 ? sidoKoOfId(places[0]) : null;
+  const placeGuChips = useMemo(() => (placeSido ? guChipsOf(mapRaces, placeSido, lang) : []), [placeSido, mapRaces, lang]);
+  const placeGuNow = placeSido && placeGu?.place === places[0] && placeGuChips.some((c) => c.gu === placeGu.gu) ? placeGu.gu : null;
+
   const groups = useMemo(() => {
     const matches = (r: Race) => {
       const x = info.get(r)!;
@@ -346,6 +357,7 @@ function Main() {
       if (majorOnly && !r.is_major) return false;
       if (regions.length && !regions.includes(r.region)) return false;
       if (!matchesPlaces(r, x.domestic, places)) return false;
+      if (placeGuNow && !inGu(r, placeSido!, placeGuNow)) return false;
       if (types.length && !types.includes(r.entry_type)) return false;
       if (!matchesDistances(r, dists)) return false;
       if (!inDateRange(r, range)) return false;
@@ -406,7 +418,7 @@ function Main() {
             ? t('group.saves')
             : t('group.views');
     return [{ key: 'all', title, races: sorted }];
-  }, [upcomingRaces, info, hits, scope, regions, places, types, status, majorOnly, maxFlight, sort, today, ratingMap, favOnly, fav.ids, regOnly, reg.ids, disciplines, dists, range, lang, t, regionSet, guNow, sidoHit]);
+  }, [upcomingRaces, info, hits, scope, regions, places, types, status, majorOnly, maxFlight, sort, today, ratingMap, favOnly, fav.ids, regOnly, reg.ids, disciplines, dists, range, lang, t, regionSet, guNow, sidoHit, placeGuNow, placeSido]);
 
   const shown = groups.reduce((n, g) => n + g.races.length, 0);
   // 검색 결과 0개일 때 '혹시 이 대회인가요?' (필터와 무관하게 다가오는 대회 중). 결과 수(shown)에는 넣지 않는다 → search_empty 기록 그대로
@@ -422,10 +434,12 @@ function Main() {
     if (!needAll) return NO_HIDDEN;
     const all = [...(hits ?? []), ...searchWithFixes(getAllIndex(), dq).hits];
     // 지역 묶음·구 칩으로 직접 좁힌 것은 '필터 때문에 안 보이는 대회'가 아니다 → 고른 지역 안의 대회만 센다
-    const inPick = (r: Race) => (!regionSet || regionSet.has(r)) && (!guNow || inGu(r, sidoHit!.sido!, guNow));
+    const inPick = (r: Race) =>
+      (!regionSet || regionSet.has(r)) && (!guNow || inGu(r, sidoHit!.sido!, guNow)) && (!placeGuNow || inGu(r, placeSido!, placeGuNow));
     // (그 지역 대회는 이름 일치 결과에 없어도 후보 — 목록의 기준과 같게)
-    return hiddenRaces(regionSet || guNow ? [...(regionSet ?? sidoHit!.races), ...all].filter(inPick) : all, shownSet, todayKey);
-  }, [needAll, getAllIndex, hits, dq, shownSet, todayKey, regionSet, guNow, sidoHit]);
+    const pool = regionSet || guNow ? [...(regionSet ?? sidoHit!.races), ...all] : all;
+    return hiddenRaces(regionSet || guNow || placeGuNow ? pool.filter(inPick) : pool, shownSet, todayKey);
+  }, [needAll, getAllIndex, hits, dq, shownSet, todayKey, regionSet, guNow, sidoHit, placeGuNow, placeSido]);
   // 0개일 때 '혹시 이 대회인가요?' 는 전체에서도 없을 때만 (필터 탓이면 위 안내가 대신한다)
   const suggestions = useMemo(
     () => (shown === 0 && dq.trim() && hidden.total === 0 ? suggestRaces(searchIndex, dq, 3) : []),
@@ -452,6 +466,7 @@ function Main() {
     setScope('all');
     setRegions([]);
     setPlaces([]);
+    setPlaceGu(null);
     setTypes([]);
     setStatus([]);
     setMajorOnly(false);
@@ -531,7 +546,7 @@ function Main() {
 
   // 묶음(접수 중·곧 시작…)마다 처음 GROUP_PAGE 개만, '더 보기' 한 번에 GROUP_MORE 개씩 더.
   // 다시 접는 건 필터·정렬 값이 바뀔 때만 — groups 는 저장·접수 표시에도 다시 만들어져서 거기에 걸면 ☆ 하나에 접혀 버린다
-  const foldKey = JSON.stringify([dq.trim(), scope, regions, places, types, status, majorOnly, maxFlight, sort, favOnly, regOnly, disciplines, dists, range.from, range.to, regionNow.pick, guNow]);
+  const foldKey = JSON.stringify([dq.trim(), scope, regions, places, types, status, majorOnly, maxFlight, sort, favOnly, regOnly, disciplines, dists, range.from, range.to, regionNow.pick, guNow, placeGuNow]);
   const [unfold, setUnfold] = useState<{ key: string; n: Record<string, number> }>({ key: foldKey, n: {} });
   // 키가 바뀌는 순간 비운다 (렌더 중 갱신). 비교만 하면 검색어를 지워 원래 키로 돌아올 때 예전 펼침이 되살아난다
   if (unfold.key !== foldKey) setUnfold({ key: foldKey, n: {} });
@@ -551,11 +566,6 @@ function Main() {
     [groups, opened, showAll],
   );
 
-  // 지도 숫자도 지금 상태 필터를 거친 대회로 센다 (범위는 MapSection 이 scope 로 거른다)
-  const mapRaces = useMemo(
-    () => (status.length ? upcomingRaces.filter((r) => matchesAnyStatus(r, info.get(r)!.status, status, today)) : upcomingRaces),
-    [upcomingRaces, info, status, today],
-  );
   // 지도·지역 칩으로 곳을 고르면 지금 보이는 범위도 고른 값으로 굳힌다. 안 그러면 기본 '국내' 지도에서 서울을 고른 뒤 검색할 때
   // 범위만 '전체'로 풀리고 서울 선택은 남아(탭은 전체인데 목록은 서울만), 검색 중 해외 나라를 고르고 검색어를 지우면 '국내'로 돌아가 0개가 된다
   const pinScope = useCallback(() => setPicks((p) => (p.scope ? p : { ...p, scope })), [scope]);
@@ -569,10 +579,12 @@ function Main() {
   const onMapPlaces = useCallback(
     (v: string[]) => {
       setPlaces(v);
+      setPlaceGu(null);
       pinScope();
     },
     [pinScope],
   );
+  const onPlaceGu = useCallback((gu: string | null) => setPlaceGu(gu && places[0] ? { place: places[0], gu } : null), [places]);
   // 지도는 넘기는 값이 바뀔 때만 다시 그린다 (검색 입력·☆·상세 열기로 path 수백 개를 다시 그리지 않게)
   const mapSection = useMemo(
     () => (
@@ -584,9 +596,12 @@ function Main() {
         places={places}
         onPlaces={onMapPlaces}
         onScope={setScope}
+        guChips={placeGuChips}
+        guPick={placeGuNow}
+        onGuPick={onPlaceGu}
       />
     ),
-    [scope, mapRaces, regions, places, setScope, onMapRegions, onMapPlaces],
+    [scope, mapRaces, regions, places, setScope, onMapRegions, onMapPlaces, placeGuChips, placeGuNow, onPlaceGu],
   );
 
   const openRequest = (from: string) => {
@@ -790,6 +805,7 @@ function Main() {
                     setScope(s);
                     setRegions([]);
                     setPlaces([]);
+                    setPlaceGu(null);
                     if (s !== scope) track('filter', { name: 'scope', value: s });
                   }}
                   className={`flex h-11 items-center justify-center gap-2 rounded-[4px] px-3 text-[15px] font-semibold whitespace-nowrap transition-colors sm:h-8 sm:justify-start ${

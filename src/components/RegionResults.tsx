@@ -1,5 +1,6 @@
 import { Check } from '@phosphor-icons/react';
 import type { RegionHit } from '../lib/regions';
+import GuChips, { type GuChip } from './GuChips';
 import { useLang } from '../i18n';
 
 /**
@@ -8,7 +9,7 @@ import { useLang } from '../i18n';
  * 2) 시·도 묶음이면 그 아래 시·군·구 칩(많은 순, 대회 수 포함) — 누르면 그 구·시·군만, '전체' 로 시·도 전체로 돌아간다
  * 칩 모양은 RelatedChips 와 같고, 켜진 칩은 검정 꽉 채움이 아니라 테두리 + 체크.
  */
-export type GuChip = { gu: string; label: string; count: number };
+export type { GuChip };
 
 const chipBase =
   'inline-flex h-11 items-center gap-1 rounded-ctl px-3 text-[15px] font-semibold whitespace-nowrap transition-colors active:translate-y-px sm:h-10';
@@ -56,26 +57,7 @@ export default function RegionResults({
           })}
         </div>
       </nav>
-      {guChips.length > 0 && (
-        <nav aria-label={t('region.guLabel')} className="pt-2">
-          <div className={row}>
-            <button type="button" aria-pressed={guPick === null} onClick={() => onGuPick(null)} className={`${chipBase} ${guPick === null ? ON : OFF}`}>
-              {guPick === null && <Check size={14} weight="bold" aria-hidden />}
-              {t('region.all')}
-            </button>
-            {guChips.map((c) => {
-              const on = guPick === c.gu;
-              return (
-                <button key={c.gu} type="button" aria-pressed={on} onClick={() => onGuPick(on ? null : c.gu)} className={`${chipBase} ${on ? ON : OFF}`}>
-                  {on && <Check size={14} weight="bold" aria-hidden />}
-                  {c.label}
-                  <span className="num text-ink-3">{c.count}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
-      )}
+      <GuChips chips={guChips} pick={guPick} onPick={onGuPick} />
     </div>
   );
 }
