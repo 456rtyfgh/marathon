@@ -19,6 +19,7 @@ import PastRaceLog, { type RecordStats } from './PastRaceLog';
 import { PushSection } from './PushToggle';
 import { DONATE_URL } from '../lib/donate';
 import { track } from '../lib/analytics';
+import { openRunners } from '../lib/runners';
 
 const feedKey = (uid: string) => `marathon-cal:feed:${uid}`;
 const readFeed = (uid: string) => {
@@ -142,6 +143,11 @@ function RecordsSection({ onError }: { onError: (e: unknown) => void }) {
         </div>
       )}
       <PastRaceLog year={year} onChanged={() => setVer((v) => v + 1)} onStats={setMine} onError={onError} />
+      {/* 러너 창 바로가기 (lib/runners 의 openRunners — App 이 연다) */}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={linkBtn} onClick={() => openRunners('map')}>{t('me.runners.map')}</button>
+        <button type="button" className={linkBtn} onClick={() => openRunners('settings')}>{t('me.runners.settings')}</button>
+      </div>
     </section>
   );
 }

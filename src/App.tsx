@@ -50,6 +50,7 @@ import { PRIVACY_PATH, TERMS_PATH } from './lib/policy';
 import { LEGAL } from './legal/strings';
 import { SEO_LINKS, SEO_LINKS_LABEL } from './lib/seoLinks';
 import { COMMUNITY_NAV, COMMUNITY_PATH, isCommunityPath, stripCommunityQuery } from './community/route';
+import { RUNNERS_OPEN_EVENT, RUNNERS_PATH, isRunnersPath, tabFromSearch, type RunnersTab } from './lib/runners';
 
 // 상세·요청·관리 패널은 열 때만 필요하므로 첫 화면 번들에서 뺀다 (목록이 뜬 뒤 미리 받아 둔다 —
 // 처음 열 때 받으면, 탭을 열어 둔 채 새로 배포된 뒤에는 옛 청크가 없어 화면 전체가 깨진다)
@@ -61,6 +62,7 @@ const AdminPanel = lazy(loadAdminPanel);
 const RequestPanel = lazy(loadRequestPanel);
 const loadCommunityPage = () => import('./community/CommunityPage');
 const CommunityPage = lazy(loadCommunityPage);
+const RunnersPanel = lazy(() => import('./components/RunnersPanel'));
 
 // 지난 대회 '더 보기' 한 번에 붙이는 수
 const PAGE = 80;
@@ -157,6 +159,17 @@ function Main() {
     stripCommunityQuery();
     setTalkOpen(false);
   };
+  // 러너(지역·완주 지도·랭킹): /runners?tab=… 주소로 들어오거나 메뉴·내 정보 바로가기를 누르면 연다
+  const [runnersOpen, setRunnersOpen] = useState(() => isRunnersPath(location.pathname));
+  const [runnersTab, setRunnersTab] = useState<RunnersTab>(() => tabFromSearch(location.search));
+  const closeRunners = () => {
+    const u = new URL(location.href);
+    if (u.searchParams.has('tab')) {
+      u.searchParams.delete('tab');
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    }
+    setRunnersOpen(false);
+  };
 
   const reload = (live = false) =>
     loadDataset({ live }).then((d) => {
@@ -225,7 +238,7 @@ function Main() {
   }, [data, remote, deepLinked]);
 
   useEffect(() => {
-    if (!deepLinked || (!selected && talkOpen)) return; // 러닝톡 주소는 CommunityPage 가 맡는다
+    if (!deepLinked || (!selected && (talkOpen || runnersOpen))) return; // 러닝톡 주소는 CommunityPage, 러너 주소는 RunnersPanel 이 맡는다
     const u = new URL(location.href);
     u.searchParams.delete('r');
     u.pathname = langPath(selected ? `/r/${selected.id}` : '/', lang);
@@ -234,7 +247,7 @@ function Main() {
     document.title = selected
       ? t('title.race', { name: raceName(selected, lang), year: selected.race_date.slice(0, 4) })
       : t('title.home');
-  }, [selected, deepLinked, lang, t, talkOpen]);
+  }, [selected, deepLinked, lang, t, talkOpen, runnersOpen]);
 
   // 조회 기록은 대회를 열 때만 (언어를 바꿔 제목만 바뀔 때는 남기지 않는다). 제목은 위 효과가 먼저 바꾼다
   useEffect(() => {
@@ -619,6 +632,24 @@ function Main() {
     history.pushState({ ...st, panelDepth: (st.panelDepth ?? 0) + 1 }, '', langPath(COMMUNITY_PATH, lang));
     setTalkOpen(true);
   };
+  const openRunners = (tab: RunnersTab) => {
+    setRunnersTab(tab);
+    if (runnersOpen) return;
+    // 러닝톡과 같이: 이 칸이 곧 러너 패널의 칸(panelDepth)
+    const st = (history.state ?? {}) as { panelDepth?: number };
+    history.pushState({ ...st, panelDepth: (st.panelDepth ?? 0) + 1 }, '', `${langPath(RUNNERS_PATH, lang)}?tab=${tab}`);
+    setRunnersOpen(true);
+  };
+  // 내 정보의 '내 완주 지도'·'공개 설정' 바로가기 (lib/runners 의 openRunners 가 보내는 이벤트)
+  const openRunnersRef = useRef(openRunners);
+  useEffect(() => {
+    openRunnersRef.current = openRunners;
+  });
+  useEffect(() => {
+    const on = (e: Event) => openRunnersRef.current((e as CustomEvent<RunnersTab>).detail);
+    window.addEventListener(RUNNERS_OPEN_EVENT, on);
+    return () => window.removeEventListener(RUNNERS_OPEN_EVENT, on);
+  }, []);
   const nextLang = lang === 'ko' ? 'en' : 'ko';
   const switchLang = () => {
     track('lang', { value: nextLang });
@@ -628,6 +659,7 @@ function Main() {
   const menuGroups: MenuItem[][] = [
     [
       { id: 'talk', label: COMMUNITY_NAV[lang], href: langPath(COMMUNITY_PATH, lang), onSelect: openTalk },
+      { id: 'runners', label: t('header.runners'), href: langPath(RUNNERS_PATH, lang), onSelect: () => openRunners('region') },
       { id: 'request', label: t('header.request'), onSelect: () => openRequest('header') },
       ...(profile?.is_admin ? [{ id: 'admin', label: t('header.admin'), onSelect: () => setShowAdmin(true) }] : []),
     ],
@@ -700,6 +732,17 @@ function Main() {
               className={`inline-flex h-11 items-center rounded-ctl px-2.5 text-[15px] font-semibold whitespace-nowrap text-ink-2 transition-colors hover:bg-sunken hover:text-ink ${lang === 'en' ? 'max-[430px]:hidden' : 'max-[408px]:hidden'} md:h-9 md:px-3`}
             >
               {COMMUNITY_NAV[lang]}
+            </a>
+            <a
+              href={langPath(RUNNERS_PATH, lang)}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                e.preventDefault();
+                openRunners('region');
+              }}
+              className="hidden h-9 items-center rounded-ctl px-3 text-[15px] font-semibold whitespace-nowrap text-ink-2 transition-colors hover:bg-sunken hover:text-ink md:inline-flex"
+            >
+              {t('header.runners')}
             </a>
             <button
               onClick={() => openRequest('header')}
@@ -1306,6 +1349,12 @@ function Main() {
       <Panel open={talkOpen} onClose={closeTalk} label={COMMUNITY_NAV[lang]}>
         <Suspense fallback={null}>
           {talkOpen && <CommunityPage races={data.races} onClose={closeTalk} onLogin={() => setAuthMode('in')} />}
+        </Suspense>
+      </Panel>
+
+      <Panel open={runnersOpen} onClose={closeRunners} label={t('header.runners')}>
+        <Suspense fallback={null}>
+          {runnersOpen && <RunnersPanel races={data.races} onClose={closeRunners} onLogin={() => setAuthMode('in')} initialTab={runnersTab} />}
         </Suspense>
       </Panel>
 
