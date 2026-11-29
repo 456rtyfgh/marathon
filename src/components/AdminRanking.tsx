@@ -186,10 +186,10 @@ function PendingRecords({ races }: { races: Race[] }) {
     setErr('');
     try {
       await adminVerifyRecord(r.user_id, r.race_id, ok, ok ? undefined : note);
+      // 처리한 줄만 목록에서 뺀다 (서버도 같은 조건으로 거른다). 다시 불러오면 흉내 데이터(?rmock)에서는 뺀 줄이 되살아난다
       setRows((cur) => (cur ? cur.filter((x) => x !== r) : cur));
       setRejecting(null);
       setNote('');
-      load();
     } catch (e) {
       setErr(adminRankingError(e));
     } finally {
