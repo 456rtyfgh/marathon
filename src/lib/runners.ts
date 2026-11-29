@@ -176,7 +176,8 @@ export async function setResultUrl(raceId: string, url: string): Promise<void> {
 export function validResultUrl(url: string): boolean {
   const s = url.trim();
   if (!s) return true;
-  if (s.length > 300 || /\s/.test(s)) return false;
+  // DB(0029 user_races_result_url_https)가 막는 글자: 공백·< > " ' ` \
+  if (s.length > 300 || /[\s<>"'`\\]/.test(s)) return false;
   try {
     const u = new URL(s);
     return u.protocol === 'https:' && !!u.hostname && u.hostname.includes('.');

@@ -25,7 +25,9 @@ const errOf = (e: unknown): 'soon' | 'fail' => (isMemberNotReady(e) ? 'soon' : '
 export default function RunnersMap({ races, onLogin, onTab }: { races: Race[]; onLogin: () => void; onTab: (t: RunnersTab) => void }) {
   const { t } = useLang();
   const { session } = useAuth();
-  const [view, setView] = useState<'mine' | 'runners'>(session ? 'mine' : 'runners');
+  // 고르기 전에는 로그인 상태를 따라간다 (주소로 바로 들어오면 로그인 확인이 늦게 끝난다)
+  const [picked, setView] = useState<'mine' | 'runners' | null>(null);
+  const view = picked ?? (session ? 'mine' : 'runners');
   const [runner, setRunner] = useState<RunnerRow | null>(null);
 
   if (runner) return <RunnerDetail runner={runner} races={races} onBack={() => setRunner(null)} />;

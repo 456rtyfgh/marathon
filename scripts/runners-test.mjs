@@ -106,6 +106,7 @@ await test('공식 기록 링크 검사: https 만, 300자, 공백 없음, 빈 �
   assert.equal(validResultUrl('javascript:alert(1)'), false);
   assert.equal(validResultUrl('https://localhost/x'), false);
   assert.equal(validResultUrl('https://a.com/ b'), false);
+  assert.equal(validResultUrl('https://a.com/x"y'), false, 'DB 가 막는 글자(큰따옴표·< >·역슬래시)');
   assert.equal(validResultUrl('https://a.com/' + 'x'.repeat(300)), false);
 });
 
