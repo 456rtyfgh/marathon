@@ -10,6 +10,7 @@ import {
 import { entryStatusByDate, fmtDate, safeUrl, STATUS_LABEL, todayISO } from '../lib/util';
 import GaSection from './GaSection';
 import AdminCommunity from '../community/AdminCommunity';
+import AdminRanking from './AdminRanking';
 import AdminSortBar from './AdminSortBar';
 import {
   sortRaces, raceOptionLabel, sortRequests, mergeStatRows, RACE_SORT_LABEL, RACE_SORT_DESC, REQUEST_SORT_LABEL, REQUEST_SORT_DESC,
@@ -50,7 +51,7 @@ const EMPTY: Race = {
   elevation_gain: null,
 };
 
-type AdminTab = 'stats' | 'race' | 'reports' | 'ext' | 'members' | 'community';
+type AdminTab = 'stats' | 'race' | 'reports' | 'ext' | 'members' | 'community' | 'ranking';
 
 export default function AdminPanel({ races, onClose, onSaved }: { races: Race[]; onClose: () => void; onSaved: () => void }) {
   const [tab, setTab] = useState<AdminTab>('stats');
@@ -93,6 +94,7 @@ export default function AdminPanel({ races, onClose, onSaved }: { races: Race[];
           ['ext', '다른 곳 후기 링크'],
           ['members', '회원'],
           ['community', '커뮤니티'],
+          ['ranking', '러너'],
         ]}
       />
 
@@ -115,6 +117,7 @@ export default function AdminPanel({ races, onClose, onSaved }: { races: Race[];
         {tab === 'ext' && <ExtForm races={races} onSaved={onSaved} />}
         {tab === 'members' && <Members />}
         {tab === 'community' && <AdminCommunity />}
+        {tab === 'ranking' && <AdminRanking races={full ?? races} />}
       </div>
     </div>
   );

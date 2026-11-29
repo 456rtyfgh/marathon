@@ -56,6 +56,12 @@ function stat(e: string, k: string | number | undefined | null = '') {
   else if (!timer) timer = setTimeout(flush, 8000);
 }
 
+/** 지역별 방문 집계 — 아무 내용 없이 부르기만 한다. 지역은 서버(worker/region.ts)가 요청 정보(request.cf)로 정하고, 이쪽은 지역을 보내지 않는다 */
+function visitRegion() {
+  if (!statOn) return;
+  fetch('/api/visit', { method: 'POST', keepalive: true }).catch(() => {});
+}
+
 /** GA 이벤트 이름 → 자체 집계 (이벤트, 키) */
 function toStat(name: string, p: Params) {
   switch (name) {
@@ -159,11 +165,13 @@ export function initAnalytics() {
     if (!sessionStorage.getItem('mc:visit')) {
       sessionStorage.setItem('mc:visit', '1');
       stat('visit');
+      visitRegion();
       const src = source();
       if (src) stat('source', src);
     }
   } catch {
     stat('visit');
+    visitRegion();
   }
   addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush());
   addEventListener('pagehide', flush);

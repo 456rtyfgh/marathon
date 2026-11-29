@@ -4,7 +4,7 @@
  * 파기 내용은 파트 A 의 delete_my_account(0011_privacy.sql)와 같아야 한다.
  */
 import { langPath, useLang } from '../i18n';
-import { COLLECT_ALERT, COLLECT_MEMBER, CONTACT_EMAIL, TERMS_PATH, type CollectionItem } from '../lib/policy';
+import { AUTO_REGION, COLLECT_ALERT, COLLECT_MEMBER, COLLECT_RANKING, CONTACT_EMAIL, TERMS_PATH, type CollectionItem } from '../lib/policy';
 import { AnalyticsToggle } from '../components/AnalyticsToggle';
 import { PrivacyCommunity } from './PrivacyCommunity';
 
@@ -74,11 +74,13 @@ function Collect() {
       <CollectTable item={COLLECT_MEMBER} title={ko ? '회원가입' : 'Accounts'} />
       <PrivacyCommunity lang={lang} />
       <CollectTable item={COLLECT_ALERT} title={ko ? '대회 일정 알림(이메일)' : 'Race date alerts (email)'} />
+      <CollectTable item={COLLECT_RANKING} title={ko ? '러너 공개 순위·완주 지도(선택)' : 'Runners public rankings and finish map (optional)'} />
       <h3>{ko ? '자동으로 생기는 정보' : 'Collected automatically'}</h3>
       {ko ? (
         <ul>
           <li>방문 통계(Google Analytics): 본 화면, 기기·브라우저 종류, 대략적인 지역, 유입 경로. 쿠키를 씁니다(아래 6항).</li>
           <li>자체 집계: 검색어, 많이 본 대회, 공식 홈페이지·여행사 클릭 수를 하루 합계로만 저장합니다. 누구인지 알 수 있는 정보는 담지 않고 쿠키도 쓰지 않습니다.</li>
+          <li>{AUTO_REGION.ko}</li>
           <li>남용 방지: 글쓰기·알림 신청 횟수를 세려고 접속 IP 를 되돌릴 수 없는 해시로 바꿔 보관하고, 이틀이 지나면 지웁니다.</li>
           <li>서버 접속 기록: 사이트를 전송하는 Cloudflare 가 보안을 위해 접속 IP·시각 등을 처리합니다.</li>
         </ul>
@@ -86,6 +88,7 @@ function Collect() {
         <ul>
           <li>Visit statistics (Google Analytics): pages viewed, device and browser type, approximate region and referrer. This uses cookies (see section 6).</li>
           <li>Our own counts: search terms, most-viewed races, and clicks on official and travel agency links, stored only as daily totals. They contain nothing that identifies you and use no cookies.</li>
+          <li>{AUTO_REGION.en}</li>
           <li>Abuse prevention: to count posts and alert sign-ups, your IP address is turned into a one-way hash and deleted after two days.</li>
           <li>Server logs: Cloudflare, which delivers the site, processes IP addresses and access times for security.</li>
         </ul>
