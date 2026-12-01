@@ -39,10 +39,15 @@ export function AdminThanks() {
     }
   }, []);
   useEffect(() => {
-    // 처음 한 번 목록을 받아 온다 (외부 시스템 = 서버와 맞추기)
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void reload();
-  }, [reload]);
+    // 처음 한 번 목록을 받아 온다 (서버와 맞추기)
+    let alive = true;
+    fetchAdminSupporters()
+      .then((l) => alive && setList(l))
+      .catch((e) => alive && setLoadErr(thanksError(e)));
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const mailNote = (r: ThanksMailResult) => ({ tone: r.status === 'sent' ? ('ok' as const) : r.status === 'failed' || r.status === 'unconfigured' ? ('error' as const) : ('info' as const), text: mailResultText(r) });
 

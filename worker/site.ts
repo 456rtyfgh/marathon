@@ -9,6 +9,7 @@
  *  - /data.json     : 예전 주소 — 404 (원본은 빌드 입력일 뿐 내보내지 않는다).
  *  - /cal/대회id.ics: 캘린더 일정 파일. 로그인 회원만(Authorization: Bearer, worker/memberCal.ts). ?lang=en 이면 영어.
  *  - /cal/u/토큰.ics: 회원의 '내 일정 구독' 캘린더 (저장한 대회 전부, worker/memberCal.ts).
+ *  - /api/admin/thanks-mail : 후원 감사 메일 한 통 (관리자만, worker/thanks.ts). RESEND_API_KEY 비밀값이 있어야 보낸다.
  *  - /api/admin/ga  : 관리 화면 GA 분석 숫자 (관리자만, worker/gaRoute.ts). 그 밖 /api/* 는 404.
  *  - /api/push/key  : 휴대폰 알림 VAPID 공개키 (env.VAPID_PUBLIC_KEY, 없으면 503).
  *  - /api/visit     : 지역별 방문 집계 (POST, 내용 없음 — 지역은 request.cf 로 서버가 정한다. 비밀값 REGION_STAT_TOKEN 이 있을 때만, worker/region.ts).
@@ -25,6 +26,7 @@ import { BLOCKED_TEXT, DATA_NOTICE, noticeHtml } from '../src/lib/notice.ts';
 import { ogTitle } from '../src/lib/shareText.ts';
 import { ogDescription } from '../src/lib/ogMeta.ts';
 import { gaRoute, type GaEnv } from './gaRoute';
+import { thanksMailRoute } from './thanks';
 import { visitRoute, type WaitCtx } from './region';
 import { communityApi, communityPage } from './community';
 import { unsubscribeRoute } from './alerts/unsubscribe';
@@ -66,6 +68,8 @@ export interface SiteEnv extends GaEnv {
   VAPID_PUBLIC_KEY?: string;
   /** 지역별 방문 집계용 비밀 토큰 (Pages 비밀값 — DB private_settings 의 해시와 맞아야 센다. 없으면 집계 안 함) */
   REGION_STAT_TOKEN?: string;
+  /** 후원 감사 메일(Resend) 키 — 알림 메일 cron 워커와 같은 키를 Pages 비밀값으로도 넣어야 한다. 없으면 메일만 '키 없음' (등록은 됨) */
+  RESEND_API_KEY?: string;
 }
 type Env = SiteEnv;
 
@@ -610,6 +614,7 @@ async function raceDetailJson(req: Request, env: Env, id: string): Promise<Respo
 export async function siteFetch(req: Request, env: SiteEnv, ctx?: WaitCtx): Promise<Response> {
   const url = new URL(req.url);
   if (url.pathname === '/api/admin/ga') return gaRoute(req, env);
+  if (url.pathname === '/api/admin/thanks-mail') return thanksMailRoute(req, env);
   if (url.pathname === '/api/community') return communityApi(req, env);
   if (url.pathname === '/api/visit') return visitRoute(req, env, ctx, sameSite(req));
   if (url.pathname === '/api/push/key') {

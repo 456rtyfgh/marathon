@@ -2,7 +2,7 @@
  * 명예의 전당·후원자 관리 (0030): 공개 명단(닉네임만) · 관리자 후원자 목록·추가·숨기기·삭제 · 감사 메일 보내기.
  * 개발 서버에서 주소에 ?tmock 이 있으면 서버 대신 src/dev/thanksMock.ts 의 가짜 값 (?tmock=empty 는 0명).
  * 가짜 갈래는 모두 'import.meta.env.DEV && …' 안에서만 import 한다 — 빌드에서는 DEV 가 false 로 바뀌어 호출·import 가 통째로 빠진다.
- * 이 파일은 node 에서도 import 된다(scripts/thanks-test.mjs): 최상위에서 window 를 만지지 않고 import.meta.env 는 ?. 로 읽는다.
+ * 이 파일은 node 에서도 import 된다(scripts/thanks-test.mjs): 최상위에서 window 를 만지지 않고 import.meta.env.DEV 는 vite 가 빌드에서 false 로 바꿔 가짜 갈래가 통째로 빠진다(node 테스트는 define 으로 넣는다).
  */
 import { supabase } from './supabase';
 
@@ -13,7 +13,7 @@ const RE = /^(?:\/en)?\/thanks\/?$/;
 export const isThanksPath = (path: string): boolean => RE.test(path);
 
 /** 개발 서버 + 주소에 ?tmock(값 아무거나). 배포 빌드에서는 항상 false */
-export const thanksMockOn = (): boolean => !!import.meta.env?.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).has('tmock');
+export const thanksMockOn = (): boolean => !!import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).has('tmock');
 const mockOn = thanksMockOn;
 
 export type MailStatus = 'sent' | 'failed' | 'skipped';
@@ -58,7 +58,7 @@ export function thanksError(e: unknown): string {
 
 /** 공개 명단 — 표시 닉네임만 (숨긴 사람 제외) */
 export async function fetchPublicSupporters(): Promise<string[]> {
-  if (import.meta.env?.DEV && mockOn()) return (await import('../dev/thanksMock')).mockPublic();
+  if (import.meta.env.DEV && mockOn()) return (await import('../dev/thanksMock')).mockPublic();
   const { data, error } = await sb().rpc('public_supporters');
   if (error) throw new Error(error.message);
   return ((data ?? []) as { display_name: string }[]).map((r) => r.display_name).filter((n) => typeof n === 'string' && n !== '');
@@ -76,7 +76,7 @@ type AdminRow = {
 };
 
 export async function fetchAdminSupporters(): Promise<Supporter[]> {
-  if (import.meta.env?.DEV && mockOn()) return (await import('../dev/thanksMock')).mockAdminList();
+  if (import.meta.env.DEV && mockOn()) return (await import('../dev/thanksMock')).mockAdminList();
   const { data, error } = await sb().rpc('admin_supporters');
   if (error) throw new Error(error.message);
   return ((data ?? []) as AdminRow[]).map((r) => ({
@@ -97,7 +97,7 @@ export async function addSupporter(name: string, email?: string, memo?: string):
   if (!nick) throw new Error(`표시 닉네임은 1~${NAME_MAX}자로 적어 주세요.`);
   const mail = (email ?? '').trim();
   if (mail && !looksLikeEmail(mail)) throw new Error('이메일 모양이 올바르지 않습니다.');
-  if (import.meta.env?.DEV && mockOn()) return (await import('../dev/thanksMock')).mockAdd(nick, mail, (memo ?? '').trim());
+  if (import.meta.env.DEV && mockOn()) return (await import('../dev/thanksMock')).mockAdd(nick, mail, (memo ?? '').trim());
   const { data, error } = await sb().rpc('admin_add_supporter', { p_name: nick, p_email: mail || null, p_memo: (memo ?? '').trim() || null });
   if (error) throw new Error(error.message);
   const r = data as { id?: string; mail_target?: boolean } | null;
@@ -106,13 +106,13 @@ export async function addSupporter(name: string, email?: string, memo?: string):
 }
 
 export async function setSupporterHidden(id: string, hidden: boolean): Promise<void> {
-  if (import.meta.env?.DEV && mockOn()) return (await import('../dev/thanksMock')).mockHide(id, hidden);
+  if (import.meta.env.DEV && mockOn()) return (await import('../dev/thanksMock')).mockHide(id, hidden);
   const { error } = await sb().rpc('admin_set_supporter_hidden', { p_id: id, p_hidden: hidden });
   if (error) throw new Error(error.message);
 }
 
 export async function deleteSupporter(id: string): Promise<void> {
-  if (import.meta.env?.DEV && mockOn()) return (await import('../dev/thanksMock')).mockDelete(id);
+  if (import.meta.env.DEV && mockOn()) return (await import('../dev/thanksMock')).mockDelete(id);
   const { error } = await sb().rpc('admin_delete_supporter', { p_id: id });
   if (error) throw new Error(error.message);
 }
@@ -121,7 +121,7 @@ const MAIL_STATUSES: ThanksMailStatus[] = ['sent', 'already', 'no_target', 'unco
 
 /** 감사 메일 보내기 (worker /api/admin/thanks-mail). 실패해도 던지지 않고 status 로 돌려준다 — 등록은 이미 끝난 뒤라서 */
 export async function sendThanksMail(id: string): Promise<ThanksMailResult> {
-  if (import.meta.env?.DEV && mockOn()) return (await import('../dev/thanksMock')).mockSendMail(id);
+  if (import.meta.env.DEV && mockOn()) return (await import('../dev/thanksMock')).mockSendMail(id);
   try {
     const { data } = await sb().auth.getSession();
     const token = data.session?.access_token;
