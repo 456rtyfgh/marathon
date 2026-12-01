@@ -18,6 +18,7 @@ import { Button, Note } from './ui';
 import PastRaceLog, { type RecordStats } from './PastRaceLog';
 import { PushSection } from './PushToggle';
 import { DONATE_URL } from '../lib/donate';
+import { isApp } from '../lib/platform';
 import { track } from '../lib/analytics';
 import { openRunners } from '../lib/runners';
 
@@ -77,7 +78,8 @@ export default function MemberPanel() {
 /** 로그인한 회원에게만 보이는 후원 안내 (내 정보 맨 위). 후원 주소가 없으면 숨긴다 */
 function DonateSection() {
   const { t } = useLang();
-  if (!DONATE_URL) return null;
+  // 앱(isApp) 안에서는 외부 결제 안내를 하지 않는다 (Apple 3.1.1 · Google Play 결제 정책)
+  if (!DONATE_URL || isApp()) return null;
   return (
     <section className={section}>
       <div className="rounded-box bg-sunken px-4 py-4">

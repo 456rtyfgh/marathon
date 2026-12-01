@@ -51,6 +51,12 @@ import { LEGAL } from './legal/strings';
 import { SEO_LINKS, SEO_LINKS_LABEL } from './lib/seoLinks';
 import { COMMUNITY_NAV, COMMUNITY_PATH, isCommunityPath, stripCommunityQuery } from './community/route';
 import { RUNNERS_OPEN_EVENT, RUNNERS_PATH, isRunnersPath, tabFromSearch, type RunnersTab } from './lib/runners';
+import { isApp } from './lib/platform';
+import { GUIDE_KEY, GUIDE_VERSION, cardsFor, finishState, guideModeFor, readGuideState, writeGuideState, type GuideCardId, type GuideState } from './lib/guide';
+import { GuideTour, type GuideActions } from './components/GuideTour';
+import { DonateCard } from './components/DonateCard';
+import { THANKS_PATH, isThanksPath } from './lib/thanks';
+import { thanksT } from './i18n/thanksText';
 
 // 상세·요청·관리 패널은 열 때만 필요하므로 첫 화면 번들에서 뺀다 (목록이 뜬 뒤 미리 받아 둔다 —
 // 처음 열 때 받으면, 탭을 열어 둔 채 새로 배포된 뒤에는 옛 청크가 없어 화면 전체가 깨진다)
@@ -63,6 +69,8 @@ const RequestPanel = lazy(loadRequestPanel);
 const loadCommunityPage = () => import('./community/CommunityPage');
 const CommunityPage = lazy(loadCommunityPage);
 const RunnersPanel = lazy(() => import('./components/RunnersPanel'));
+// 명예의 전당(/thanks) — 열 때만 받는다. 앱(isApp) 안에서는 열지 않는다(후원 언급)
+const ThanksPanel = lazy(() => import('./components/ThanksPanel'));
 
 // 지난 대회 '더 보기' 한 번에 붙이는 수
 const PAGE = 80;
@@ -170,6 +178,10 @@ function Main() {
     }
     setRunnersOpen(false);
   };
+  // 명예의 전당: /thanks 주소로 들어오거나 메뉴·후원 칸에서 연다. 앱 안에서는 열지 않는다
+  const [thanksOpen, setThanksOpen] = useState(() => !isApp() && isThanksPath(location.pathname));
+  // 사용법 안내: 첫 방문·새 소식은 자동으로, 메뉴 '사용법'·'후원' 은 언제든 (lib/guide)
+  const [guide, setGuide] = useState<{ mode: 'full' | 'news' | 'donate'; cards: GuideCardId[]; saves: boolean } | null>(null);
 
   const reload = (live = false) =>
     loadDataset({ live }).then((d) => {
@@ -238,7 +250,7 @@ function Main() {
   }, [data, remote, deepLinked]);
 
   useEffect(() => {
-    if (!deepLinked || (!selected && (talkOpen || runnersOpen))) return; // 러닝톡 주소는 CommunityPage, 러너 주소는 RunnersPanel 이 맡는다
+    if (!deepLinked || (!selected && (talkOpen || runnersOpen || thanksOpen))) return; // 러닝톡 주소는 CommunityPage, 러너·명예의 전당 주소는 그 패널이 맡는다
     const u = new URL(location.href);
     u.searchParams.delete('r');
     u.pathname = langPath(selected ? `/r/${selected.id}` : '/', lang);
@@ -247,7 +259,7 @@ function Main() {
     document.title = selected
       ? t('title.race', { name: raceName(selected, lang), year: selected.race_date.slice(0, 4) })
       : t('title.home');
-  }, [selected, deepLinked, lang, t, talkOpen, runnersOpen]);
+  }, [selected, deepLinked, lang, t, talkOpen, runnersOpen, thanksOpen]);
 
   // 조회 기록은 대회를 열 때만 (언어를 바꿔 제목만 바뀔 때는 남기지 않는다). 제목은 위 효과가 먼저 바꾼다
   useEffect(() => {
@@ -650,11 +662,76 @@ function Main() {
     window.addEventListener(RUNNERS_OPEN_EVENT, on);
     return () => window.removeEventListener(RUNNERS_OPEN_EVENT, on);
   }, []);
+  const openThanks = () => {
+    if (isApp() || thanksOpen) return;
+    // 러너와 같이: 이 칸이 곧 명예의 전당 패널의 칸(panelDepth)
+    const st = (history.state ?? {}) as { panelDepth?: number };
+    history.pushState({ ...st, panelDepth: (st.panelDepth ?? 0) + 1 }, '', langPath(THANKS_PATH, lang));
+    setThanksOpen(true);
+  };
+  const closeThanks = () => setThanksOpen(false);
+
+  // ── 사용법 안내 ──
+  /** 메뉴 '사용법': 저장 상태와 무관하게 처음부터 (닫으면 본 것으로 기록 — lib/guide) */
+  const openGuide = () => {
+    track('guide_open', { from: 'menu' });
+    setGuide({ mode: 'full', cards: cardsFor('full', { isApp: isApp() }), saves: true });
+  };
+  /** 메뉴 '후원': 안내 마지막 장과 같은 화면 (저장 상태를 바꾸지 않는다) */
+  const openDonate = () => {
+    if (isApp()) return;
+    track('donate_open', { from: 'menu' });
+    setGuide({ mode: 'donate', cards: ['donate'], saves: false });
+  };
+  const closeGuide = (how: 'done' | 'skip' | 'mute') => {
+    if (guide?.saves) {
+      writeGuideState(finishState(readGuideState(), how));
+      track('guide_close', { mode: guide.mode, how });
+    }
+    setGuide(null);
+  };
+  // 첫 방문·새 소식: 처음 들어온 주소로 정한다 (공유 링크·러너·명예의 전당 등으로 바로 온 경우엔 안 띄운다)
+  const firstPath = useRef(location.pathname);
+  const guideTried = useRef(false);
+  // 지금 다른 창이 떠 있나 — 떠 있으면 이번엔 안내를 띄우지 않고 다음 방문으로 미룬다(저장 안 바꿈)
+  const busyRef = useRef(false);
+  const busy = !!(selected || authMode || meOpen || talkOpen || runnersOpen || thanksOpen || showAdmin || showRequest || resume || guide);
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+  useEffect(() => {
+    if (remote === 'loading' || guideTried.current) return;
+    let state: GuideState | null = readGuideState();
+    // 개발 서버 미리보기: ?guide=full(처음 방문) · news(이번 안내는 본 기존 이용자) · reset(저장 지우기)
+    if (import.meta.env.DEV) {
+      const g = new URLSearchParams(location.search).get('guide');
+      if (g === 'reset') {
+        try {
+          localStorage.removeItem(GUIDE_KEY);
+        } catch {
+          /* 없음 */
+        }
+        state = null;
+      } else if (g === 'full') state = null;
+      else if (g === 'news') state = { v: GUIDE_VERSION, n: 0, mute: false };
+    }
+    const mode = guideModeFor(state, { isApp: isApp(), path: firstPath.current });
+    if (!mode) return;
+    const timer = setTimeout(() => {
+      // 목록이 뜬 뒤 잠깐 기다렸다가. 다른 창(대회 상세·로그인·설치 안내 등)이 떠 있으면 이번엔 건너뛴다
+      guideTried.current = true;
+      if (busyRef.current || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
+      track('guide_open', { from: 'auto', mode });
+      setGuide({ mode, cards: cardsFor(mode, { isApp: isApp(), seenNews: state?.n ?? 0 }), saves: true });
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [remote]);
   const nextLang = lang === 'ko' ? 'en' : 'ko';
   const switchLang = () => {
     track('lang', { value: nextLang });
     setLang(nextLang);
   };
+  const app = isApp();
   // 휴대폰(767px 이하) 메뉴 항목 — 머리말에 펼쳐 보이는 것과 같은 일을 한다
   const menuGroups: MenuItem[][] = [
     [
@@ -662,6 +739,16 @@ function Main() {
       { id: 'runners', label: t('header.runners'), href: langPath(RUNNERS_PATH, lang), onSelect: () => openRunners('region') },
       { id: 'request', label: t('header.request'), onSelect: () => openRequest('header') },
       ...(profile?.is_admin ? [{ id: 'admin', label: t('header.admin'), onSelect: () => setShowAdmin(true) }] : []),
+    ],
+    // 사용법 · 후원 · 명예의 전당 (앱 안에서는 사용법만 — 후원 언급 금지)
+    [
+      { id: 'guide', label: t('guide.menu'), onSelect: openGuide },
+      ...(app
+        ? []
+        : [
+            { id: 'donate', label: t('guide.donateMenu'), onSelect: openDonate },
+            { id: 'thanks', label: thanksT(lang, 'thanks.menu'), href: langPath(THANKS_PATH, lang), onSelect: openThanks },
+          ]),
     ],
     [{ id: 'lang', label: t('lang.switch'), lang: nextLang, onSelect: switchLang }],
     auth.session
@@ -692,6 +779,19 @@ function Main() {
       filterBtnRef.current?.focus({ preventScroll: true });
       document.getElementById(TOOLS_ID)?.scrollIntoView({ block: 'start' });
     });
+  };
+
+  // 안내 카드의 '바로 가기' — 실제 화면으로 이어진다
+  const guideActions: GuideActions = {
+    focusSearch: () => {
+      document.getElementById(TOOLS_ID)?.scrollIntoView({ block: 'start' });
+      searchRef.current?.focus({ preventScroll: true });
+    },
+    openFilter: toFilters,
+    openSaved: () => document.getElementById('list')?.scrollIntoView({ block: 'start' }),
+    openMe: () => (auth.session ? setMeOpen(true) : openLogin('in')),
+    openRunners: (tab) => openRunners(tab),
+    openThanks,
   };
 
   /** 현황판 숫자: 그것만 고른다 (그것만 골라져 있으면 풀기). 칩에서 더 얹으면 합쳐진다 */
@@ -750,6 +850,33 @@ function Main() {
             >
               {t('header.request')}
             </button>
+            {/* 사용법 · 후원(앱 안에서는 없음). 머리말이 넘치지 않는 폭부터만 보인다 — 재어 본 값(guide-shots 의 header-admin):
+                사용법 = 한국어 768px(관리자 900px) · 영어 900px(관리자 1024px), 후원 = 1024px(영어 관리자 1280px).
+                명예의 전당은 머리말에 자리가 없어 후원 화면의 링크로. 휴대폰은 메뉴 안에 셋 다 */}
+            <button
+              onClick={openGuide}
+              className={`hidden h-9 items-center rounded-ctl px-3 text-[15px] font-semibold whitespace-nowrap text-ink-2 transition-colors hover:bg-sunken hover:text-ink ${
+                lang === 'en'
+                  ? profile?.is_admin
+                    ? 'lg:inline-flex'
+                    : 'min-[900px]:inline-flex'
+                  : profile?.is_admin
+                    ? 'min-[900px]:inline-flex'
+                    : 'md:inline-flex'
+              }`}
+            >
+              {t('guide.menu')}
+            </button>
+            {!app && (
+              <button
+                onClick={openDonate}
+                className={`hidden h-9 items-center rounded-ctl px-3 text-[15px] font-semibold whitespace-nowrap text-ink-2 transition-colors hover:bg-sunken hover:text-ink ${
+                  lang === 'en' && profile?.is_admin ? 'xl:inline-flex' : 'lg:inline-flex'
+                }`}
+              >
+                {t('guide.donateMenu')}
+              </button>
+            )}
             {profile?.is_admin && (
               <button
                 onClick={() => setShowAdmin(true)}
@@ -1357,6 +1484,16 @@ function Main() {
           {runnersOpen && <RunnersPanel races={data.races} onClose={closeRunners} onLogin={() => setAuthMode('in')} initialTab={runnersTab} />}
         </Suspense>
       </Panel>
+
+      <Panel open={thanksOpen} onClose={closeThanks} label={thanksT(lang, 'thanks.title')}>
+        <Suspense fallback={null}>
+          {thanksOpen && (
+            <ThanksPanel onClose={closeThanks} donateSlot={<DonateCard showThanksLink={false} className="rounded-box border border-line p-4" />} />
+          )}
+        </Suspense>
+      </Panel>
+
+      {guide && <GuideTour cards={guide.cards} mode={guide.mode} onClose={closeGuide} actions={guideActions} loggedIn={!!auth.session} />}
 
       <Panel open={showRequest} onClose={() => setShowRequest(false)} label={t('header.request')}>
         <Suspense fallback={null}>

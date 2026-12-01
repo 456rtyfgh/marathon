@@ -2,6 +2,8 @@
  * 한국어 화면 글자 사전 — 예전 화면 코드에 박혀 있던 글자를 한 글자도 바꾸지 않고 옮겼다(회귀 금지).
  * 변수는 {name}. 영어는 en.ts (키가 하나라도 빠지면 tsc 가 실패한다). 관리 화면(AdminPanel)은 옮기지 않는다.
  */
+import { guideKo } from './guideText.ts';
+
 export const ko = {
   // 공통
   'common.close': '닫기',
@@ -955,6 +957,8 @@ export const ko = {
   'runners.verify.remove': '지우기',
   'runners.verify.bad': 'https:// 로 시작하는 주소(300자까지)를 넣어 주세요.',
   'runners.verify.resetWarn': '링크를 바꾸면 인증이 풀리고 다시 확인을 기다려요.',
+  // 사용법 안내·후원 칸 (i18n/guideText.ts)
+  ...guideKo,
 } as const;
 
 export type Key = keyof typeof ko;

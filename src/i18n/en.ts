@@ -1,5 +1,6 @@
 /** English UI strings. Same keys as ko.ts (tsc fails if one is missing). `<key>_one` is used when vars.count === 1. */
 import type { Key } from './ko.ts';
+import { guideEn } from './guideText.ts';
 
 export const en: Record<Key, string> & Partial<Record<`${Key}_one`, string>> = {
   'common.close': 'Close',
@@ -957,6 +958,8 @@ export const en: Record<Key, string> & Partial<Record<`${Key}_one`, string>> = {
   'runners.verify.remove': 'Remove',
   'runners.verify.bad': 'Enter an address starting with https:// (up to 300 characters).',
   'runners.verify.resetWarn': 'Changing the link removes the verification until it is checked again.',
+  // 사용법 안내·후원 칸 (i18n/guideText.ts)
+  ...guideEn,
 };
 
 /**
