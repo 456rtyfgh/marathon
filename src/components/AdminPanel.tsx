@@ -10,6 +10,7 @@ import {
 import { entryStatusByDate, fmtDate, safeUrl, STATUS_LABEL, todayISO } from '../lib/util';
 import GaSection from './GaSection';
 import AdminCommunity from '../community/AdminCommunity';
+import AdminRanking from './AdminRanking';
 import AdminSortBar from './AdminSortBar';
 import {
   sortRaces, raceOptionLabel, sortRequests, mergeStatRows, RACE_SORT_LABEL, RACE_SORT_DESC, REQUEST_SORT_LABEL, REQUEST_SORT_DESC,
@@ -50,7 +51,7 @@ const EMPTY: Race = {
   elevation_gain: null,
 };
 
-type AdminTab = 'stats' | 'race' | 'reports' | 'ext' | 'members' | 'community';
+type AdminTab = 'stats' | 'race' | 'reports' | 'ext' | 'members' | 'community' | 'ranking';
 
 export default function AdminPanel({ races, onClose, onSaved }: { races: Race[]; onClose: () => void; onSaved: () => void }) {
   const [tab, setTab] = useState<AdminTab>('stats');
@@ -93,6 +94,7 @@ export default function AdminPanel({ races, onClose, onSaved }: { races: Race[];
           ['ext', '다른 곳 후기 링크'],
           ['members', '회원'],
           ['community', '커뮤니티'],
+          ['ranking', '러너'],
         ]}
       />
 
@@ -115,6 +117,7 @@ export default function AdminPanel({ races, onClose, onSaved }: { races: Race[];
         {tab === 'ext' && <ExtForm races={races} onSaved={onSaved} />}
         {tab === 'members' && <Members />}
         {tab === 'community' && <AdminCommunity />}
+        {tab === 'ranking' && <AdminRanking races={full ?? races} />}
       </div>
     </div>
   );
@@ -757,7 +760,8 @@ const EVENT_LABEL: Record<string, string> = {
   official_click: '공식 홈페이지로 넘어간 대회',
   agency_click: '여행사 링크 클릭',
   search: '많이 찾은 검색어',
-  search_empty: '찾았는데 결과가 없던 검색어 (추가 후보)',
+  search_empty: '전체에서도 결과가 없던 검색어 (추가 후보)',
+  search_filtered_empty: '필터 때문에 결과가 없던 검색어 (필터를 풀거나 끝난 대회에는 있음)',
   place: '지도·지역에서 고른 곳',
   filter: '많이 쓴 필터',
   race_tab: '상세에서 본 탭',
