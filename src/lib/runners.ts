@@ -10,6 +10,7 @@ import type { PostgrestError } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import { MemberNotReady, distanceKm, listRecords } from './member';
 import { provinceOf } from './places';
+import { RunnersCache } from './runnersCache';
 import type { Race } from './types';
 import type { Lang } from '../i18n/lang';
 import type { FinishedRun } from './badges';
@@ -70,8 +71,63 @@ export interface RankQuery {
   verifiedOnly: boolean;
 }
 
-export async function fetchPublicRanking(q: RankQuery, limit = 50): Promise<RankRow[]> {
-  if (runnersMockOn()) return (await mock()).mockPublicRanking(q, limit);
+/* ── 캐시 (lib/runnersCache.ts) ───────────────────────────────
+ * 공개 데이터(rank: runners: map: region:)는 5분간 재사용. 내 기록(me:<사용자 id>:…)은 화면이 peek 으로 바로 그리고
+ * get/list 는 언제나 뒤에서 다시 불러 온다(force). 흉내(?rmock) 갈래는 별도 캐시라 진짜 값과 섞이지 않는다. */
+const realCache = new RunnersCache();
+const mockCache = new RunnersCache();
+const cache = (): RunnersCache => (runnersMockOn() ? mockCache : realCache);
+const invalidateAll = (prefix: string): void => {
+  realCache.invalidate(prefix);
+  mockCache.invalidate(prefix);
+};
+
+/** 개발 전용: 주소에 ?rmock&rdelay=<ms> 면 흉내 호출 앞에 그만큼 기다린다 (서버 지연 흉내). 배포 빌드에는 남지 않는다 */
+async function devDelay(): Promise<void> {
+  if (import.meta.env.DEV && runnersMockOn()) {
+    const ms = Number(new URLSearchParams(location.search).get('rdelay'));
+    if (ms > 0) await new Promise((r) => setTimeout(r, Math.min(ms, 10_000)));
+  }
+}
+
+/** 지금 로그인한 사용자 (undefined: 아직 모름 → 내 기록은 캐시를 거치지 않는다, null: 로그아웃) */
+let curUser: string | null | undefined;
+/** 로그인 상태가 바뀌면 내 기록 캐시만 비운다 (공개 캐시는 그대로). 렌더 중에 불러도 되는 단순 대입 */
+export function setRunnersUser(userId: string | null): void {
+  const prev = curUser;
+  curUser = userId;
+  if (prev !== undefined && prev !== userId) invalidateAll('me:');
+}
+const meKey = (what: 'profile' | 'records' | 'finished'): string | null => (curUser ? `me:${curUser}:${what}` : null);
+function meGet<T>(what: 'profile' | 'records' | 'finished', loader: () => Promise<T>): Promise<T> {
+  const k = meKey(what);
+  return k ? cache().get(k, loader, { force: true }) : loader();
+}
+function mePeek<T>(what: 'profile' | 'records' | 'finished'): T | undefined {
+  const k = meKey(what);
+  return k ? cache().peek<T>(k) : undefined;
+}
+
+const rankKey = (q: RankQuery, limit: number): string => `rank:${q.distance}|${q.gender ?? ''}|${q.decade ?? ''}|${q.verifiedOnly ? 1 : 0}|${limit}`;
+const runnersKey = (sort: RunnerSort, limit: number): string => `runners:${sort}|${limit}`;
+const mapKey = (id: string): string => `map:${id}`;
+const regionKey = (days: 7 | 30): string => `region:${days}`;
+
+export const peekPublicRanking = (q: RankQuery, limit = 50): RankRow[] | undefined => cache().peek<RankRow[]>(rankKey(q, limit));
+export const peekPublicRunners = (sort: RunnerSort, limit = 50): RunnerRow[] | undefined => cache().peek<RunnerRow[]>(runnersKey(sort, limit));
+export const peekRunnerMap = (runnerId: string): RunnerMapRow[] | undefined => cache().peek<RunnerMapRow[]>(mapKey(runnerId));
+export const peekPublicRegionShare = (days: 7 | 30): RegionShare[] | undefined => cache().peek<RegionShare[]>(regionKey(days));
+export const peekMyRankingProfile = (): MyRankingProfile | undefined => mePeek<MyRankingProfile>('profile');
+export const peekMyResultRecords = (): MyResultRecord[] | undefined => mePeek<MyResultRecord[]>('records');
+export const peekMyFinished = (): FinishedRun[] | undefined => mePeek<FinishedRun[]>('finished');
+
+/* ── 공개 읽기 ───────────────────────────────────────────── */
+
+async function loadRanking(q: RankQuery, limit: number): Promise<RankRow[]> {
+  if (runnersMockOn()) {
+    await devDelay();
+    return (await mock()).mockPublicRanking(q, limit);
+  }
   const rows = await rpc<RankRow>('public_ranking', {
     p_distance: q.distance,
     p_gender: q.gender,
@@ -81,10 +137,27 @@ export async function fetchPublicRanking(q: RankQuery, limit = 50): Promise<Rank
   });
   return rows.map((r) => ({ ...r, rank: num(r.rank), decade: num(r.decade), finish_sec: num(r.finish_sec), age_graded: numOrNull(r.age_graded), year: num(r.year) }));
 }
+export const fetchPublicRanking = (q: RankQuery, limit = 50): Promise<RankRow[]> => cache().get(rankKey(q, limit), () => loadRanking(q, limit));
+
+/** 랭킹 탭이 열린 뒤 자주 누를 조건(종목 4 × 인증/전체 2, 성별·나이대 없음)을 뒤에서 미리 불러 둔다. 지금 조건은 건너뜀 · 한 페이지 로드에 최대 8번 */
+export function prefetchRankingDefaults(current: RankQuery): void {
+  if (typeof navigator !== 'undefined' && (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  const c = cache();
+  for (const verifiedOnly of [current.verifiedOnly, !current.verifiedOnly]) {
+    for (const distance of ['full', 'half', '10k', 'all'] as const) {
+      const q: RankQuery = { distance, gender: null, decade: null, verifiedOnly };
+      if (rankKey(q, 50) === rankKey(current, 50)) continue;
+      c.prefetch(rankKey(q, 50), () => loadRanking(q, 50));
+    }
+  }
+}
 
 export type RunnerSort = 'count' | 'countries';
-export async function fetchPublicRunners(sort: RunnerSort, limit = 50): Promise<RunnerRow[]> {
-  if (runnersMockOn()) return (await mock()).mockPublicRunners(sort, limit);
+async function loadRunners(sort: RunnerSort, limit: number): Promise<RunnerRow[]> {
+  if (runnersMockOn()) {
+    await devDelay();
+    return (await mock()).mockPublicRunners(sort, limit);
+  }
   const rows = await rpc<RunnerRow>('public_runners', { p_sort: sort, p_limit: limit });
   return rows.map((r) => ({
     ...r,
@@ -95,32 +168,49 @@ export async function fetchPublicRunners(sort: RunnerSort, limit = 50): Promise<
     province_count: num(r.province_count),
   }));
 }
+export const fetchPublicRunners = (sort: RunnerSort, limit = 50): Promise<RunnerRow[]> => cache().get(runnersKey(sort, limit), () => loadRunners(sort, limit));
 
-export async function fetchRunnerMap(runnerId: string): Promise<RunnerMapRow[]> {
-  if (runnersMockOn()) return (await mock()).mockRunnerMap(runnerId);
-  const rows = await rpc<RunnerMapRow>('public_runner_map', { p_runner_id: runnerId });
-  return rows.map((r) => ({ ...r, distance_km: numOrNull(r.distance_km), participation_count: Math.max(1, num(r.participation_count)), last_year: numOrNull(r.last_year) }));
-}
+export const fetchRunnerMap = (runnerId: string): Promise<RunnerMapRow[]> =>
+  cache().get(mapKey(runnerId), async () => {
+    if (runnersMockOn()) {
+      await devDelay();
+      return (await mock()).mockRunnerMap(runnerId);
+    }
+    const rows = await rpc<RunnerMapRow>('public_runner_map', { p_runner_id: runnerId });
+    return rows.map((r) => ({ ...r, distance_km: numOrNull(r.distance_km), participation_count: Math.max(1, num(r.participation_count)), last_year: numOrNull(r.last_year) }));
+  });
 
-export async function fetchPublicRegionShare(days: 7 | 30): Promise<RegionShare[]> {
-  if (runnersMockOn()) return (await mock()).mockRegionShare(days);
-  const rows = await rpc<RegionShare>('public_region_share', { p_days: days });
-  return rows.map((r) => ({ ...r, pct: num(r.pct), prev_pct: numOrNull(r.prev_pct) }));
-}
+export const fetchPublicRegionShare = (days: 7 | 30): Promise<RegionShare[]> =>
+  cache().get(regionKey(days), async () => {
+    if (runnersMockOn()) {
+      await devDelay();
+      return (await mock()).mockRegionShare(days);
+    }
+    const rows = await rpc<RegionShare>('public_region_share', { p_days: days });
+    return rows.map((r) => ({ ...r, pct: num(r.pct), prev_pct: numOrNull(r.prev_pct) }));
+  });
+
+/* ── 내 설정·내 기록 (본인 행만) ─────────────────────────── */
 
 const EMPTY_PROFILE: MyRankingProfile = { show_in_ranking: false, birth_year: null, gender: null, province: null };
 
-export async function getMyRankingProfile(): Promise<MyRankingProfile> {
-  if (runnersMockOn()) return (await mock()).mockMyProfile();
-  const rows = await rpc<MyRankingProfile>('my_ranking_profile', {});
-  const r = rows[0];
-  if (!r) return EMPTY_PROFILE;
-  return { show_in_ranking: !!r.show_in_ranking, birth_year: numOrNull(r.birth_year), gender: r.gender ?? null, province: r.province ?? null };
-}
+export const getMyRankingProfile = (): Promise<MyRankingProfile> =>
+  meGet('profile', async () => {
+    if (runnersMockOn()) {
+      await devDelay();
+      return (await mock()).mockMyProfile();
+    }
+    const rows = await rpc<MyRankingProfile>('my_ranking_profile', {});
+    const r = rows[0];
+    if (!r) return EMPTY_PROFILE;
+    return { show_in_ranking: !!r.show_in_ranking, birth_year: numOrNull(r.birth_year), gender: r.gender ?? null, province: r.province ?? null };
+  });
 
 export async function saveMyRankingProfile(p: MyRankingProfile): Promise<MyRankingProfile> {
-  if (runnersMockOn()) return (await mock()).mockSaveMyProfile(p);
-  await rpc('set_ranking_profile', { p_show: p.show_in_ranking, p_birth_year: p.birth_year, p_gender: p.gender, p_province: p.province });
+  if (runnersMockOn()) await (await mock()).mockSaveMyProfile(p);
+  else await rpc('set_ranking_profile', { p_show: p.show_in_ranking, p_birth_year: p.birth_year, p_gender: p.gender, p_province: p.province });
+  // 다시 읽기 전에 비운다 — 뒤에 비우면 옛 값이 돌아온다. 공개 여부가 바뀌면 순위·러너 목록도 달라진다
+  for (const prefix of ['me:', 'rank:', 'runners:', 'map:']) invalidateAll(prefix);
   return getMyRankingProfile();
 }
 
@@ -134,42 +224,52 @@ export interface MyResultRecord extends FinishedRun {
   verify_note: string | null;
 }
 
-export async function listMyResultRecords(): Promise<MyResultRecord[]> {
-  if (runnersMockOn()) return (await mock()).mockMyRecords();
-  const { data, error } = await sb()
-    .from('user_races')
-    .select('race_id, distance, distance_km, finish_sec, participation_count, last_year, result_url, verified_at, verify_note')
-    .eq('status', 'finished')
-    .order('created_at')
-    .order('race_id');
-  check(error);
-  return ((data ?? []) as (Omit<MyResultRecord, 'verified'> & { verified_at: string | null })[]).map(({ verified_at, ...r }) => ({
-    ...r,
-    distance_km: numOrNull(r.distance_km),
-    finish_sec: numOrNull(r.finish_sec),
-    participation_count: Math.max(1, num(r.participation_count)),
-    last_year: numOrNull(r.last_year),
-    verified: verified_at != null,
-  }));
-}
+export const listMyResultRecords = (): Promise<MyResultRecord[]> =>
+  meGet('records', async () => {
+    if (runnersMockOn()) {
+      await devDelay();
+      return (await mock()).mockMyRecords();
+    }
+    const { data, error } = await sb()
+      .from('user_races')
+      .select('race_id, distance, distance_km, finish_sec, participation_count, last_year, result_url, verified_at, verify_note')
+      .eq('status', 'finished')
+      .order('created_at')
+      .order('race_id');
+    check(error);
+    return ((data ?? []) as (Omit<MyResultRecord, 'verified'> & { verified_at: string | null })[]).map(({ verified_at, ...r }) => ({
+      ...r,
+      distance_km: numOrNull(r.distance_km),
+      finish_sec: numOrNull(r.finish_sec),
+      participation_count: Math.max(1, num(r.participation_count)),
+      last_year: numOrNull(r.last_year),
+      verified: verified_at != null,
+    }));
+  });
 
 /** 0029 전 DB 에서도 '내 완주 지도'는 보이게: 인증 칸 없이 기존 내 기록만 */
-export async function listMyFinished(): Promise<FinishedRun[]> {
-  if (runnersMockOn()) return (await mock()).mockMyRecords();
-  // 개발 서버 로그인 흉내(?amock)만 켠 경우: 내 기록은 회원 흉내 DB(memberMock)에 있다
-  if (import.meta.env.DEV && new URLSearchParams(location.search).has('amock')) return (await listRecords()).filter((r) => r.status === 'finished');
-  try {
-    return await listMyResultRecords();
-  } catch (e) {
-    if (!(e instanceof MemberNotReady)) throw e;
-    return (await listRecords()).filter((r) => r.status === 'finished');
-  }
-}
+export const listMyFinished = (): Promise<FinishedRun[]> =>
+  meGet('finished', async () => {
+    if (runnersMockOn()) {
+      await devDelay();
+      return (await mock()).mockMyRecords();
+    }
+    // 개발 서버 로그인 흉내(?amock)만 켠 경우: 내 기록은 회원 흉내 DB(memberMock)에 있다
+    if (import.meta.env.DEV && new URLSearchParams(location.search).has('amock')) return (await listRecords()).filter((r) => r.status === 'finished');
+    try {
+      return await listMyResultRecords();
+    } catch (e) {
+      if (!(e instanceof MemberNotReady)) throw e;
+      return (await listRecords()).filter((r) => r.status === 'finished');
+    }
+  });
 
 /** 공식 기록 조회 링크 붙이기·지우기(빈 값). 바꾸면 인증이 풀린다 (0029 의 set_record_result_url) */
 export async function setResultUrl(raceId: string, url: string): Promise<void> {
-  if (runnersMockOn()) return (await mock()).mockSetResultUrl(raceId, url);
-  await rpc('set_record_result_url', { p_race_id: raceId, p_url: url.trim() || null });
+  if (runnersMockOn()) await (await mock()).mockSetResultUrl(raceId, url);
+  else await rpc('set_record_result_url', { p_race_id: raceId, p_url: url.trim() || null });
+  // 인증이 풀리므로 내 기록·순위 캐시를 비운다
+  for (const prefix of ['me:', 'rank:', 'runners:', 'map:']) invalidateAll(prefix);
 }
 
 /** 링크 모양 검사 (DB 와 같은 규칙: https 만, 300자 이하). 빈 값은 '지우기'라 통과 */
