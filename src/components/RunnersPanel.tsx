@@ -7,7 +7,8 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft } from '@phosphor-icons/react';
 import { useLang } from '../i18n';
 import type { Race } from '../lib/types';
-import type { RunnersTab } from '../lib/runners';
+import { useAuth } from '../lib/auth';
+import { setRunnersUser, type RunnersTab } from '../lib/runners';
 import { CloseButton, Tabs } from './ui';
 import RunnersRegion from './RunnersRegion';
 import RunnersMap from './RunnersMap';
@@ -28,6 +29,9 @@ export default function RunnersPanel({
   initialTab?: RunnersTab;
 }) {
   const { t } = useLang();
+  const { session } = useAuth();
+  // 내 기록 캐시의 주인. 자식보다 먼저(렌더 중) 알려 둔다 — 계정이 바뀌면 내 기록 캐시만 비운다 (React state 아님)
+  setRunnersUser(session?.user.id ?? null);
   const [tab, setTab] = useState<RunnersTab>(initialTab);
   // 공개 설정에서 '뒤로' 를 누르면 들어온 탭으로 (내 정보에서 바로 왔으면 완주 지도)
   const [back, setBack] = useState<MainTab>(initialTab === 'settings' ? 'map' : initialTab);

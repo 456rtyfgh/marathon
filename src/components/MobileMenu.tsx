@@ -43,8 +43,8 @@ const primaryCls =
 const closeCls =
   'grid size-11 shrink-0 place-items-center rounded-ctl text-ink-3 transition hover:bg-sunken hover:text-ink active:scale-95';
 
-/** groups: 묶음 배열. 묶음 사이에 구분선. className 은 메뉴 버튼에만 붙는다(시트에는 안 붙음) */
-export function MobileMenu({ groups, className = '' }: { groups: MenuItem[][]; className?: string }) {
+/** groups: 묶음 배열. 묶음 사이에 구분선. className 은 메뉴 버튼에만 붙는다(시트에는 안 붙음). onOpen: 시트가 열릴 때 한 번 (러너 창 조각 미리 받기용) */
+export function MobileMenu({ groups, className = '', onOpen }: { groups: MenuItem[][]; className?: string; onOpen?: () => void }) {
   const { t, lang } = useLang();
   const ko = lang !== 'en';
   const [open, setOpen] = useState(false);
@@ -70,6 +70,7 @@ export function MobileMenu({ groups, className = '' }: { groups: MenuItem[][]; c
     openRef.current = true;
     setGuide(false); // 지난번에 펼친 설치 안내는 접어서 연다
     setOpen(true);
+    onOpen?.();
   };
 
   /** 히스토리 정리가 끝난 뒤: 미뤄 둔 일을 한다 (ref 만 만진다) */

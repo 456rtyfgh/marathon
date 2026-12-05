@@ -12,10 +12,10 @@ import { useAuth } from '../lib/auth';
 import { isMemberNotReady } from '../lib/member';
 import { mapStep } from '../lib/mapColor';
 import { computeBadges, type Badge, type FinishedRun } from '../lib/badges';
-import { fetchPublicRunners, fetchRunnerMap, listMyFinished, myRunStats, type RunnerSort, type RunnersTab } from '../lib/runners';
+import { fetchPublicRunners, fetchRunnerMap, listMyFinished, myRunStats, peekMyFinished, peekPublicRunners, peekRunnerMap, type RunnerSort, type RunnersTab } from '../lib/runners';
 import type { RunnerRow } from '../lib/rankingTypes';
 import type { Race } from '../lib/types';
-import { Chip, ChipRow, ShapeMap } from './RunnersUi';
+import { Chip, ChipRow, Dim, ListSkeleton, ShapeMap } from './RunnersUi';
 import { muted, sectionTitle } from './runnersStyle';
 import { Button, Note } from './ui';
 
@@ -39,7 +39,7 @@ export default function RunnersMap({ races, onLogin, onTab }: { races: Race[]; o
       </ChipRow>
       {view === 'mine' ? (
         session ? (
-          <MyMap races={races} onSettings={() => onTab('settings')} />
+          <MyMap key={session.user.id} races={races} onSettings={() => onTab('settings')} />
         ) : (
           <div className="space-y-3">
             <Note>{t('runners.map.loginNeed')}</Note>
@@ -57,7 +57,8 @@ export default function RunnersMap({ races, onLogin, onTab }: { races: Race[]; o
 
 function MyMap({ races, onSettings }: { races: Race[]; onSettings: () => void }) {
   const { t } = useLang();
-  const [st, setSt] = useState<Load<FinishedRun[]>>({ rows: null, error: null });
+  // 캐시에 있으면 바로 그리고 뒤에서 새로 받아 바꾼다 (내 기록은 다른 화면에서도 바뀐다)
+  const [st, setSt] = useState<Load<FinishedRun[]>>(() => ({ rows: peekMyFinished() ?? null, error: null }));
   useEffect(() => {
     let alive = true;
     listMyFinished().then(
@@ -210,6 +211,9 @@ function RunnerList({ onPick }: { onPick: (r: RunnerRow) => void }) {
   const { lang, t } = useLang();
   const [sort, setSort] = useState<RunnerSort>('count');
   const [st, setSt] = useState<Load<RunnerRow[]> & { sort: RunnerSort | null }>({ rows: null, error: null, sort: null });
+  // 캐시에 있으면 그 자리에서 바로. 없으면 이전 목록을 흐리게 둔 채 기다린다
+  const cached = st.sort === sort ? undefined : peekPublicRunners(sort);
+  const shown = cached ? { rows: cached, error: null, sort } : st;
   useEffect(() => {
     let alive = true;
     fetchPublicRunners(sort).then(
@@ -220,8 +224,9 @@ function RunnerList({ onPick }: { onPick: (r: RunnerRow) => void }) {
       alive = false;
     };
   }, [sort]);
-  const loading = st.sort !== sort;
+  const loading = shown.sort !== sort;
   const loc = lang === 'en' ? 'en-US' : 'ko-KR';
+  const shownSort = shown.sort ?? sort;
   return (
     <section className="space-y-3">
       <h3 className={sectionTitle}>{t('runners.map.runnersTitle')}</h3>
@@ -230,37 +235,41 @@ function RunnerList({ onPick }: { onPick: (r: RunnerRow) => void }) {
         <Chip on={sort === 'count'} onClick={() => setSort('count')}>{t('runners.sort.count')}</Chip>
         <Chip on={sort === 'countries'} onClick={() => setSort('countries')}>{t('runners.sort.countries')}</Chip>
       </ChipRow>
-      {loading ? (
-        <div className="h-64 animate-pulse rounded-box bg-sunken" />
-      ) : st.error ? (
-        <Note tone={st.error === 'fail' ? 'error' : 'info'}>{t(st.error === 'soon' ? 'runners.soon' : 'runners.loadFail')}</Note>
-      ) : !st.rows?.length ? (
-        <Note>{t('runners.noneYet')}</Note>
+      {shown.sort === null ? (
+        <ListSkeleton rows={6} />
       ) : (
-        <ol className="divide-y divide-line rounded-box border border-line">
-          {st.rows.map((r) => (
-            <li key={r.runner_id}>
-              <button
-                type="button"
-                onClick={() => onPick(r)}
-                className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-sunken"
-                aria-label={t('runners.map.openRunner', { name: r.nickname })}
-              >
-                <span className="num w-6 shrink-0 text-[15px] font-semibold text-ink-3">{r.rank}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-semibold text-ink">{r.nickname}</span>
-                  <span className="block truncate text-[13px] text-ink-3">
-                    {[r.province ? provinceName(r.province, lang) : null, `${r.total_km.toLocaleString(loc)} km`, t('runners.provincesN', { n: r.province_count })].filter(Boolean).join(' · ')}
-                  </span>
-                </span>
-                <span className="shrink-0 text-right">
-                  <span className={`num block text-[15px] font-semibold ${sort === 'count' ? 'text-ink' : 'text-ink-2'}`}>{t('runners.times', { n: r.finish_count.toLocaleString(loc) })}</span>
-                  <span className={`num block text-[13px] ${sort === 'countries' ? 'font-semibold text-ink' : 'text-ink-3'}`}>{t('runners.countriesN', { n: r.country_count })}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ol>
+        <Dim on={loading}>
+          {shown.error ? (
+            <Note tone={shown.error === 'fail' ? 'error' : 'info'}>{t(shown.error === 'soon' ? 'runners.soon' : 'runners.loadFail')}</Note>
+          ) : !shown.rows?.length ? (
+            <Note>{t('runners.noneYet')}</Note>
+          ) : (
+            <ol className="divide-y divide-line rounded-box border border-line">
+              {shown.rows.map((r) => (
+                <li key={r.runner_id}>
+                  <button
+                    type="button"
+                    onClick={() => onPick(r)}
+                    className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-sunken"
+                    aria-label={t('runners.map.openRunner', { name: r.nickname })}
+                  >
+                    <span className="num w-6 shrink-0 text-[15px] font-semibold text-ink-3">{r.rank}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-semibold text-ink">{r.nickname}</span>
+                      <span className="block truncate text-[13px] text-ink-3">
+                        {[r.province ? provinceName(r.province, lang) : null, `${r.total_km.toLocaleString(loc)} km`, t('runners.provincesN', { n: r.province_count })].filter(Boolean).join(' · ')}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className={`num block text-[15px] font-semibold ${shownSort === 'count' ? 'text-ink' : 'text-ink-2'}`}>{t('runners.times', { n: r.finish_count.toLocaleString(loc) })}</span>
+                      <span className={`num block text-[13px] ${shownSort === 'countries' ? 'font-semibold text-ink' : 'text-ink-3'}`}>{t('runners.countriesN', { n: r.country_count })}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Dim>
       )}
     </section>
   );
@@ -268,7 +277,7 @@ function RunnerList({ onPick }: { onPick: (r: RunnerRow) => void }) {
 
 function RunnerDetail({ runner, races, onBack }: { runner: RunnerRow; races: Race[]; onBack: () => void }) {
   const { lang, t } = useLang();
-  const [st, setSt] = useState<Load<FinishedRun[]>>({ rows: null, error: null });
+  const [st, setSt] = useState<Load<FinishedRun[]>>(() => ({ rows: peekRunnerMap(runner.runner_id) ?? null, error: null }));
   useEffect(() => {
     let alive = true;
     fetchRunnerMap(runner.runner_id).then(
