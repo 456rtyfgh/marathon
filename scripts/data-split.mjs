@@ -103,17 +103,22 @@ export function buildParts(snap) {
   };
   snap.races.forEach((r, i) => {
     shards[shardOf(r.id)].push(r);
+    // 후보가 하나도 없는 지역·달도 빈 묶음([])을 쓴다: 파일이 없으면 Pages 가 index.html(200)을 돌려줘
+    // 워커가 그 대회 페이지를 열 때마다 HTML 을 받아 JSON 파싱에 실패하고(실패는 기억 안 함) 다시 시도하게 된다
+    const a = areaKeyOf(r);
+    const ym = r.race_date.slice(0, 7);
+    if (a && !area.has(a)) area.set(a, []);
+    if (!month.has(ym)) month.set(ym, []);
     if (CANCEL_TAG_RE.test(r.notes_ko ?? '')) return;
     const lr = { ...relatedRace(r), i };
-    const a = areaKeyOf(r);
     if (a && r.race_date >= since) push(area, a, lr);
-    push(month, r.race_date.slice(0, 7), lr);
+    push(month, ym, lr);
   });
   const groups = new Map();
   for (const [k, v] of area) groups.set(`g-${k}.json`, v);
   for (const [k, v] of month) {
     v.sort(byDate);
-    const edge = v[Math.min(16, v.length - 1)].race_date;
+    const edge = v.length ? v[Math.min(16, v.length - 1)].race_date : '';
     const keep = v.filter((x) => x.race_date <= edge);
     groups.set(`g-${k}.json`, keep);
   }
