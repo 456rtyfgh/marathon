@@ -186,6 +186,11 @@ export const en: Record<Key, string> & Partial<Record<`${Key}_one`, string>> = {
 
   'row.saved': 'Saved',
   'row.trail': 'Trail',
+  'row.dist.ultra': 'Ultra',
+  'row.dist.full': 'Full',
+  'row.dist.half': 'Half',
+  'row.dist.10k': '10K',
+  'row.dist.5k': '5K',
   'row.majorWorld': 'World Major',
   'row.majorKorea': 'Korea Major',
   'row.fcfsShort': 'FCFS · may sell out',

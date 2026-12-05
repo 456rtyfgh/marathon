@@ -183,6 +183,12 @@ export const ko = {
   // 목록 행
   'row.saved': '관심 대회',
   'row.trail': '트레일',
+  // 종목 뱃지 (src/lib/distanceBadge.ts 의 묶음)
+  'row.dist.ultra': '울트라',
+  'row.dist.full': '풀',
+  'row.dist.half': '하프',
+  'row.dist.10k': '10K',
+  'row.dist.5k': '5K',
   'row.majorWorld': '세계 메이저',
   'row.majorKorea': '국내 메이저',
   'row.fcfsShort': '선착순 · 조기 마감 가능',
