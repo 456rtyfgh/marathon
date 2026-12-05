@@ -8,9 +8,9 @@ import { useLang } from '../i18n';
 import { provinceName } from '../i18n/names';
 import { isMemberNotReady } from '../lib/member';
 import { mapStep } from '../lib/mapColor';
-import { countryLabel, fetchPublicRegionShare, provinceOfRegionKey } from '../lib/runners';
+import { countryLabel, fetchPublicRegionShare, peekPublicRegionShare, provinceOfRegionKey } from '../lib/runners';
 import type { RegionShare } from '../lib/rankingTypes';
-import { Chip, ChipRow, ShapeMap, StepLegend } from './RunnersUi';
+import { Chip, ChipRow, Dim, ShapeMap, StepLegend } from './RunnersUi';
 import { muted, sectionTitle } from './runnersStyle';
 import { Note } from './ui';
 
@@ -31,9 +31,15 @@ export default function RunnersRegion() {
       alive = false;
     };
   }, [days]);
-  const loading = st.rows === null || st.days !== days;
-  const kr = (st.rows ?? []).filter((r) => r.scope === 'kr').sort((a, b) => b.pct - a.pct);
-  const world = (st.rows ?? []).filter((r) => r.scope === 'world').sort((a, b) => b.pct - a.pct);
+  // 캐시에 있으면 그 자리에서 바로. 없으면 이전 기간 결과를 흐리게 둔 채 기다린다 (처음만 빈 모양)
+  const cached = st.rows !== null && st.days === days ? undefined : peekPublicRegionShare(days);
+  const shown: State = cached ? { days, rows: cached, error: null } : st;
+  const loading = shown.rows === null || shown.days !== days;
+  // 처음이거나 지난 결과가 오류였으면(보여 줄 목록이 없음) 빈 모양
+  const first = shown.rows === null || (loading && shown.error !== null);
+  // filter 가 새 배열을 만들어 정렬해도 캐시된 배열은 그대로다
+  const kr = (shown.rows ?? []).filter((r) => r.scope === 'kr').sort((a, b) => b.pct - a.pct);
+  const world = (shown.rows ?? []).filter((r) => r.scope === 'world').sort((a, b) => b.pct - a.pct);
   const max = Math.max(0, ...kr.map((r) => r.pct));
   const byProvince = new Map(kr.map((r) => [provinceOfRegionKey(r.region), r.pct]));
   const krName = (key: string) => {
@@ -51,9 +57,9 @@ export default function RunnersRegion() {
         </ChipRow>
       </div>
 
-      {st.error === 'soon' && !loading ? (
+      {shown.error === 'soon' && !loading ? (
         <Note>{t('runners.soon')}</Note>
-      ) : st.error === 'fail' && !loading ? (
+      ) : shown.error === 'fail' && !loading ? (
         <Note tone="error">{t('runners.loadFail')}</Note>
       ) : (
         <>
@@ -65,38 +71,46 @@ export default function RunnersRegion() {
                 <Chip on={view === 'bars'} onClick={() => setView('bars')}>{t('runners.region.viewBars')}</Chip>
               </ChipRow>
             </div>
-            {loading ? (
+            {first ? (
               <div className="h-64 animate-pulse rounded-box bg-sunken" />
-            ) : kr.length === 0 ? (
-              <Note>{t('runners.region.few')}</Note>
-            ) : view === 'map' ? (
-              <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)] sm:items-start">
-                <div className="mx-auto w-full max-w-[360px]">
-                  <ShapeMap
-                    scope="kr"
-                    label={t('runners.region.mapLabel', { list: kr.slice(0, 5).map((r) => `${krName(r.region)} ${fmtPct(r.pct, lang)}`).join(', ') })}
-                    step={(id) => mapStep(Math.round((byProvince.get(id) ?? 0) * 10), Math.round(max * 10))}
-                  />
-                  <div className="mt-2 flex justify-center">
-                    <StepLegend less={t('runners.less')} more={t('runners.more')} />
-                  </div>
-                </div>
-                <ShareList rows={kr.slice(0, 6)} name={krName} />
-              </div>
             ) : (
-              <ShareList rows={kr} name={krName} />
+              <Dim on={loading}>
+                {kr.length === 0 ? (
+                  <Note>{t('runners.region.few')}</Note>
+                ) : view === 'map' ? (
+                  <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)] sm:items-start">
+                    <div className="mx-auto w-full max-w-[360px]">
+                      <ShapeMap
+                        scope="kr"
+                        label={t('runners.region.mapLabel', { list: kr.slice(0, 5).map((r) => `${krName(r.region)} ${fmtPct(r.pct, lang)}`).join(', ') })}
+                        step={(id) => mapStep(Math.round((byProvince.get(id) ?? 0) * 10), Math.round(max * 10))}
+                      />
+                      <div className="mt-2 flex justify-center">
+                        <StepLegend less={t('runners.less')} more={t('runners.more')} />
+                      </div>
+                    </div>
+                    <ShareList rows={kr.slice(0, 6)} name={krName} />
+                  </div>
+                ) : (
+                  <ShareList rows={kr} name={krName} />
+                )}
+              </Dim>
             )}
           </section>
 
           <section className="space-y-3 border-t border-line pt-5" aria-busy={loading}>
             <h3 className={sectionTitle}>{t('runners.region.world')}</h3>
             <p className={muted}>{t('runners.region.worldLead')}</p>
-            {loading ? (
+            {first ? (
               <div className="h-40 animate-pulse rounded-box bg-sunken" />
-            ) : world.length === 0 ? (
-              <Note>{t('runners.region.few')}</Note>
             ) : (
-              <ShareList rows={world.slice(0, 12)} name={(c) => countryLabel(c, lang)} />
+              <Dim on={loading}>
+                {world.length === 0 ? (
+                  <Note>{t('runners.region.few')}</Note>
+                ) : (
+                  <ShareList rows={world.slice(0, 12)} name={(c) => countryLabel(c, lang)} />
+                )}
+              </Dim>
             )}
           </section>
           <p className={muted}>{t('runners.region.note')}</p>

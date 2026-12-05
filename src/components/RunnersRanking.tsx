@@ -14,11 +14,22 @@ import { useAuth } from '../lib/auth';
 import { fmtFinish, isMemberNotReady } from '../lib/member';
 import { WMA_SOURCE, ageAt, ageGraded, decadeOf } from '../lib/ageGraded';
 import { classifyDistance, eligible, kstYear, sane } from '../lib/ranking';
-import { fetchPublicRanking, getMyRankingProfile, listMyResultRecords, type MyResultRecord, type RankQuery, type RunnersTab } from '../lib/runners';
+import {
+  fetchPublicRanking,
+  getMyRankingProfile,
+  listMyResultRecords,
+  peekMyRankingProfile,
+  peekMyResultRecords,
+  peekPublicRanking,
+  prefetchRankingDefaults,
+  type MyResultRecord,
+  type RankQuery,
+  type RunnersTab,
+} from '../lib/runners';
 import type { Gender, MyRankingProfile, RankDistance, RankDistanceOrAll, RankRow } from '../lib/rankingTypes';
 import type { Race } from '../lib/types';
 import type { Key } from '../i18n/ko';
-import { Chip, ChipRow } from './RunnersUi';
+import { Chip, ChipRow, Dim, ListSkeleton } from './RunnersUi';
 import { muted, sectionTitle } from './runnersStyle';
 import { Note, Tabs } from './ui';
 
@@ -34,23 +45,31 @@ export default function RunnersRanking({ races, onTab }: { races: Race[]; onTab:
   const [decade, setDecade] = useState<number | null>(null);
   const q: RankQuery = { distance, gender, decade, verifiedOnly };
   const qKey = JSON.stringify(q);
-  const [st, setSt] = useState<{ key: string; rows: RankRow[]; error: 'soon' | 'fail' | null } | null>(null);
+  const [st, setSt] = useState<{ key: string; rows: RankRow[]; error: 'soon' | 'fail' | null; distance: RankDistanceOrAll } | null>(null);
+  // 캐시에 있으면 그 자리에서 바로 (rpc 없이). 없으면 이전 결과를 흐리게 둔 채 기다린다
+  const cached = st?.key === qKey ? undefined : peekPublicRanking(q);
   useEffect(() => {
     let alive = true;
     const query = JSON.parse(qKey) as RankQuery;
     fetchPublicRanking(query).then(
-      (rows) => alive && setSt({ key: qKey, rows, error: null }),
-      (e) => alive && setSt({ key: qKey, rows: [], error: isMemberNotReady(e) ? 'soon' : 'fail' }),
+      (rows) => {
+        if (!alive) return;
+        setSt({ key: qKey, rows, error: null, distance: query.distance });
+        // 지금 조건이 보인 뒤에 자주 누르는 조건을 뒤에서 미리 (한 페이지 로드에 최대 8번)
+        prefetchRankingDefaults(query);
+      },
+      (e) => alive && setSt({ key: qKey, rows: [], error: isMemberNotReady(e) ? 'soon' : 'fail', distance: query.distance }),
     );
     return () => {
       alive = false;
     };
   }, [qKey]);
-  const loading = st?.key !== qKey;
+  const shown = cached ? { key: qKey, rows: cached, error: null, distance } : st;
+  const loading = shown?.key !== qKey;
 
   return (
     <div className="space-y-5">
-      {session && <MyRecords races={races} onSettings={() => onTab('settings')} />}
+      {session && <MyRecords key={session.user.id} races={races} onSettings={() => onTab('settings')} />}
 
       <section className="space-y-4">
         <h3 className={sectionTitle}>{t('runners.rank.title')}</h3>
@@ -84,14 +103,18 @@ export default function RunnersRanking({ races, onTab }: { races: Race[]; onTab:
         </div>
         <p className={muted}>{distance === 'all' ? t('runners.rank.allLead') : verifiedOnly ? t('runners.rank.verifiedLead') : t('runners.rank.everyoneLead')}</p>
 
-        {loading ? (
-          <div className="h-72 animate-pulse rounded-box bg-sunken" />
-        ) : st.error ? (
-          <Note tone={st.error === 'fail' ? 'error' : 'info'}>{t(st.error === 'soon' ? 'runners.soon' : 'runners.loadFail')}</Note>
-        ) : st.rows.length === 0 ? (
-          <Note>{t('runners.rank.none')}</Note>
+        {!shown ? (
+          <ListSkeleton rows={8} />
         ) : (
-          <RankList rows={st.rows} races={races} distance={distance} />
+          <Dim on={loading}>
+            {shown.error ? (
+              <Note tone={shown.error === 'fail' ? 'error' : 'info'}>{t(shown.error === 'soon' ? 'runners.soon' : 'runners.loadFail')}</Note>
+            ) : shown.rows.length === 0 ? (
+              <Note>{t('runners.rank.none')}</Note>
+            ) : (
+              <RankList rows={shown.rows} races={races} distance={shown.distance} />
+            )}
+          </Dim>
         )}
       </section>
 
@@ -159,7 +182,12 @@ function RankList({ rows, races, distance }: { rows: RankRow[]; races: Race[]; d
 
 function MyRecords({ races, onSettings }: { races: Race[]; onSettings: () => void }) {
   const { lang, t } = useLang();
-  const [data, setData] = useState<{ prof: MyRankingProfile; recs: MyResultRecord[] } | 'soon' | null>(null);
+  // 캐시에 있으면 바로 그리고, 뒤에서 새로 받아 바꾼다 (내 기록은 다른 화면에서도 바뀐다)
+  const [data, setData] = useState<{ prof: MyRankingProfile; recs: MyResultRecord[] } | 'soon' | null>(() => {
+    const prof = peekMyRankingProfile();
+    const recs = peekMyResultRecords();
+    return prof && recs ? { prof, recs } : null;
+  });
   useEffect(() => {
     let alive = true;
     Promise.all([getMyRankingProfile(), listMyResultRecords()]).then(

@@ -36,6 +36,33 @@ export function ChipRow({ label, children }: { label: string; children: ReactNod
   );
 }
 
+/** 처음 불러오는 동안의 빈 줄 모양 (순위 목록과 같은 칸·높이, 회색 막대만). 이전 결과가 있으면 이것 대신 흐리게 둔다 */
+export function ListSkeleton({ rows = 6, className = '' }: { rows?: number; className?: string }) {
+  return (
+    <div aria-busy="true" className={`divide-y divide-line rounded-box border border-line ${className}`}>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="flex min-h-14 animate-pulse items-center gap-3 px-4 py-2" aria-hidden>
+          <span className="h-4 w-4 shrink-0 rounded-tag bg-sunken" />
+          <span className="min-w-0 flex-1 space-y-1.5">
+            <span className="block h-4 rounded-tag bg-sunken" style={{ width: `${40 + ((i * 17) % 30)}%` }} />
+            <span className="block h-3 w-3/5 rounded-tag bg-sunken" />
+          </span>
+          <span className="h-4 w-14 shrink-0 rounded-tag bg-sunken" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** 새 결과를 기다리는 동안 이전 결과를 흐리게 (지우지 않아 깜빡이지 않는다) */
+export function Dim({ on, children }: { on: boolean; children: ReactNode }) {
+  return (
+    <div aria-busy={on} className={`transition-opacity duration-150 ${on ? 'pointer-events-none opacity-50' : ''}`}>
+      {children}
+    </div>
+  );
+}
+
 /* ── 지도 모양 ─────────────────────────────────────────── */
 
 type Shape = { viewBox: string; locations: { id: string; d: string }[] };

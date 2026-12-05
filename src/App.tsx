@@ -51,6 +51,7 @@ import { LEGAL } from './legal/strings';
 import { SEO_LINKS, SEO_LINKS_LABEL } from './lib/seoLinks';
 import { COMMUNITY_NAV, COMMUNITY_PATH, isCommunityPath, stripCommunityQuery } from './community/route';
 import { RUNNERS_OPEN_EVENT, RUNNERS_PATH, isRunnersPath, tabFromSearch, type RunnersTab } from './lib/runners';
+import { loadRunnersPanel, prefetchRunnersPanel } from './lib/runnersChunk';
 import { isApp } from './lib/platform';
 import { GUIDE_KEY, GUIDE_VERSION, cardsFor, finishState, guideModeFor, readGuideState, writeGuideState, type GuideCardId, type GuideState } from './lib/guide';
 import { GuideTour, type GuideActions } from './components/GuideTour';
@@ -68,7 +69,7 @@ const AdminPanel = lazy(loadAdminPanel);
 const RequestPanel = lazy(loadRequestPanel);
 const loadCommunityPage = () => import('./community/CommunityPage');
 const CommunityPage = lazy(loadCommunityPage);
-const RunnersPanel = lazy(() => import('./components/RunnersPanel'));
+const RunnersPanel = lazy(loadRunnersPanel);
 // 명예의 전당(/thanks) — 열 때만 받는다. 앱(isApp) 안에서는 열지 않는다(후원 언급)
 const ThanksPanel = lazy(() => import('./components/ThanksPanel'));
 
@@ -840,6 +841,8 @@ function Main() {
                 e.preventDefault();
                 openRunners('region');
               }}
+              onPointerEnter={(e) => e.pointerType === 'mouse' && prefetchRunnersPanel()}
+              onFocus={prefetchRunnersPanel}
               className="hidden h-9 items-center rounded-ctl px-3 text-[15px] font-semibold whitespace-nowrap text-ink-2 transition-colors hover:bg-sunken hover:text-ink md:inline-flex"
             >
               {t('header.runners')}
@@ -904,7 +907,7 @@ function Main() {
             <MyRacesProvider value={myRacesBridge}>
               <AuthBar onOpen={() => openLogin('in')} meOpen={meOpen} onMeOpenChange={setMeOpen} />
             </MyRacesProvider>
-            <MobileMenu groups={menuGroups} className="md:hidden" />
+            <MobileMenu groups={menuGroups} className="md:hidden" onOpen={prefetchRunnersPanel} />
           </nav>
         </div>
       </header>
