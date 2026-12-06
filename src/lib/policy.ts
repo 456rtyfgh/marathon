@@ -73,3 +73,44 @@ export const COLLECT_ALERT: CollectionItem = {
     en: "You may refuse; you just won't get alert emails.",
   },
 };
+
+/**
+ * 러너 공개 순위·공개 완주 지도 (본인이 설정에서 켠 경우에만 — profiles.show_in_ranking, 기본 꺼짐).
+ * ※ 초안 — 문구만 넣었다. POLICY_VERSION·REVISIONS 는 그대로이며, 법률 검토를 거쳐 확정하고 시행일을 올릴지는 운영자가 정한다(.duo-data/ranking-README.md).
+ */
+export const COLLECT_RANKING: CollectionItem = {
+  purpose: {
+    ko: '러너 메뉴의 공개 순위·공개 완주 지도에 내 닉네임과 기록을 보여 주기(본인이 켠 경우에만), 나이·성별 보정 점수 계산, 공식 기록 조회 링크를 확인해 ‘인증’ 표시하기',
+    en: 'Showing your nickname and results in the Runners public rankings and public finish map (only if you turn it on), calculating age- and gender-adjusted scores, and checking an official results link to mark a result as verified',
+  },
+  items: {
+    ko: '닉네임, 거주 시·도(선택), 출생연도(선택 — 계산에만 쓰고 화면에는 나이대만 보임), 성별(선택), 완주한 대회와 종목·기록·횟수, 공식 기록 조회 링크(선택). 공개 화면에는 닉네임·시·도·나이대·성별·기록만 나오고 이메일·출생연도·링크는 나오지 않습니다.',
+    en: 'Nickname, province of residence (optional), birth year (optional — used only for calculation; only your age decade is shown), gender (optional), the races you finished with distance, time and count, and an official results link (optional). Public screens show only nickname, province, age decade, gender and results — never your email, birth year or link.',
+  },
+  retention: {
+    ko: '공개 설정을 끄면 바로 공개 목록에서 빠집니다. 출생연도·성별·기록 인증 링크는 회원 탈퇴 때까지 보관하고, 탈퇴하면 즉시 파기합니다.',
+    en: 'Turning the setting off removes you from public lists right away. Birth year, gender and results links are kept until you delete your account, and destroyed immediately when you do.',
+  },
+  refusal: {
+    ko: '동의하지 않을 수 있으며 기본값은 비공개입니다. 켜지 않아도 사이트의 다른 기능은 그대로 쓸 수 있습니다. 출생연도를 적지 않거나 만 19세 미만이면 공개 순위에 나오지 않습니다(내 화면에서는 보입니다).',
+    en: 'You may refuse, and the default is private. The rest of the site works the same if you leave it off. Without a birth year, or if you are under 19, you do not appear in public rankings (you still see your own).',
+  },
+};
+
+/** 지역별 방문 합계 안내 (처리방침 ‘자동으로 생기는 정보’ 항목 — 초안) */
+export const AUTO_REGION: { ko: string; en: string } = {
+  ko: '지역별 방문 합계: 접속 정보로 서버가 정한 시·도(한국)·나라 단위의 하루 합계만 저장합니다. IP 주소·도시는 저장하지 않습니다(하루 횟수 제한에 쓰는 IP 해시는 위 남용 방지 항목과 같이 이틀 뒤 지웁니다).',
+  en: 'Visits by region: we store only daily totals by province (Korea) or country, decided by the server from the connection. IP addresses and cities are not stored (the IP hash used for the daily limit is deleted after two days, as in the abuse-prevention item above).',
+};
+
+/** 이용약관 러너 항목 초안 (scripts/terms.mjs 의 SECTIONS 에 넣을 때 쓴다 — 아직 약관 페이지에는 넣지 않았다. 초안, 법률 검토 필요) */
+export const TERMS_RANKING_DRAFT: { ko: string[]; en: string[] } = {
+  ko: [
+    '러너 메뉴의 공개 순위·공개 완주 지도는 회원이 설정에서 직접 켠 경우에만 보이며, 언제든 끌 수 있습니다. 끄면 바로 공개 목록에서 빠집니다.',
+    '공식 기록 조회 링크를 운영자가 확인하면 그 기록에 ‘인증’ 표시를 합니다. 사실과 다르거나 확인할 수 없는 기록, 비정상적인 기록은 순위에서 뺄 수 있으며, 되풀이하면 공개 기능 이용을 제한할 수 있습니다.',
+  ],
+  en: [
+    'The Runners public rankings and public finish map are visible only if you turn them on in your settings, and you can turn them off at any time. Turning them off removes you from public lists right away.',
+    'When we check an official results link, the result is marked as verified. We may leave out results that are inaccurate, cannot be checked or look abnormal, and may restrict the public features if this keeps happening.',
+  ],
+};
