@@ -7,6 +7,7 @@ import { TONE_BADGE, toneOf } from '../lib/statusTone';
 import { useLang } from '../i18n';
 import { ENTRY_TEXT } from '../i18n/format';
 import { raceName, whereText } from '../i18n/names';
+import { distanceBadges, limitBadges } from '../lib/distanceBadge';
 
 const dday = (n: number) => (n === 0 ? 'D-DAY' : `D-${n}`);
 
@@ -33,6 +34,8 @@ function Chunks({ text }: { text: string }) {
 
 /** 제목 옆 작은 표(메이저·트레일·접수 완료·대회 취소) — 한 크기 */
 const TAG = 'inline-flex h-5 items-center rounded-tag px-2 text-[12px] font-bold';
+/** 종목 뱃지(풀·하프·10K·5K·울트라, '+n') — 트레일 표와 같은 테두리 모양 */
+const DIST_TAG = `${TAG} border border-ink-3 text-ink-2`;
 
 function RaceRow({
   race,
@@ -56,6 +59,19 @@ function RaceRow({
   const trail = isTrail(race);
   const runEvent = isRunEvent(race);
   const major = majorKind(race);
+  // 종목 뱃지: 울트라 → 풀 → 하프 → 10K → 5K, 앞 3개만 보이고 나머지는 '+n' (분류는 거리 필터와 같은 규칙)
+  const dist = limitBadges(distanceBadges(race), 3);
+  const distTags = dist.shown.map((b) => (
+    <span key={b} className={DIST_TAG}>
+      {t(`row.dist.${b}`)}
+    </span>
+  ));
+  if (dist.more > 0)
+    distTags.push(
+      <span key="more" className={`${DIST_TAG} num`}>
+        +{dist.more}
+      </span>,
+    );
   const raceDay = raceDayLine(race, today, lang);
   // 선착순 접수 중인데 아직 마감 확인이 안 된 대회. 접수한 사람에게는 필요 없는 말이라 뺀다
   const mayFill = !registered && mayFillEarly(race, today);
@@ -94,11 +110,14 @@ function RaceRow({
               <BookmarkSimple size={14} weight="fill" className="ml-2 inline-block align-[-1px] text-ink" aria-label={t('row.saved')} />
             )}
             {trail && <span className={`${TAG} ml-2 border border-ink-3 align-[2px] text-ink-2`}>{t('row.trail')}</span>}
+            {/* 종목 뱃지 (sm 부터): 이름 끝에 이어서. 휴대폰은 이름이 세 줄에서 잘릴 때 뱃지도 같이 잘리므로 이름 아래 따로 한 줄 */}
+            {distTags.length > 0 && <span className="ml-2 hidden gap-1 align-[2px] sm:inline-flex">{distTags}</span>}
             {runEvent && <span className={`${TAG} ml-2 border border-ink-3 align-[2px] text-ink-2`}>{RUN_EVENT_TEXT[lang].badge}</span>}
             {major && (
               <span className={`${TAG} ml-2 bg-ink align-[2px] text-bg`}>{t(major === 'korea' ? 'row.majorKorea' : 'row.majorWorld')}</span>
             )}
           </div>
+          {distTags.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1 sm:hidden">{distTags}</div>}
           <p className="mt-1 text-[15px] leading-snug text-ink-2">
             {lang === 'en' ? <Chunks text={whereText(race, 'en')} /> : domestic ? race.city_ko : `${race.country_ko} ${race.city_ko}`}
             <span className="text-ink-3">
