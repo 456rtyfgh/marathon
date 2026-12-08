@@ -25,3 +25,6 @@ export const isApp = (): boolean => {
   }
   return devAppMock();
 };
+
+/** 앱(Capacitor 껍데기) 안인지 — 소셜 로그인처럼 앱에서 외부 브라우저로 나가면 안 되는 기능을 숨길 때 쓴다. 개발 서버 ?app=1 도 같다 */
+export const isNative = (): boolean => isApp();
