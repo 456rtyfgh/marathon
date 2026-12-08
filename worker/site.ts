@@ -9,8 +9,10 @@
  *  - /data.json     : 예전 주소 — 404 (원본은 빌드 입력일 뿐 내보내지 않는다).
  *  - /cal/대회id.ics: 캘린더 일정 파일. 로그인 회원만(Authorization: Bearer, worker/memberCal.ts). ?lang=en 이면 영어.
  *  - /cal/u/토큰.ics: 회원의 '내 일정 구독' 캘린더 (저장한 대회 전부, worker/memberCal.ts).
+ *  - /api/admin/thanks-mail : 후원 감사 메일 한 통 (관리자만, worker/thanks.ts). RESEND_API_KEY 비밀값이 있어야 보낸다.
  *  - /api/admin/ga  : 관리 화면 GA 분석 숫자 (관리자만, worker/gaRoute.ts). 그 밖 /api/* 는 404.
  *  - /api/push/key  : 휴대폰 알림 VAPID 공개키 (env.VAPID_PUBLIC_KEY, 없으면 503).
+ *  - /api/visit     : 지역별 방문 집계 (POST, 내용 없음 — 지역은 request.cf 로 서버가 정한다. 비밀값 REGION_STAT_TOKEN 이 있을 때만, worker/region.ts).
  *  - /api/community : 러닝톡 글 목록(제목 등만, 본문 없음). 우리 사이트 안에서 부른 것만 (worker/community.ts).
  *  - /community, /community/<글id> (+ /en/…) : 러닝톡 목록·글의 검색엔진용 제목·구조화 데이터 (본문 없음, worker/community.ts).
  *  - /unsubscribe?t=… : 알림 메일 수신 거부 (GET 은 확인 버튼, POST 가 처리 — worker/alerts/unsubscribe.ts).
@@ -24,6 +26,8 @@ import { BLOCKED_TEXT, DATA_NOTICE, noticeHtml } from '../src/lib/notice.ts';
 import { ogTitle } from '../src/lib/shareText.ts';
 import { ogDescription } from '../src/lib/ogMeta.ts';
 import { gaRoute, type GaEnv } from './gaRoute';
+import { thanksMailRoute } from './thanks';
+import { visitRoute, type WaitCtx } from './region';
 import { communityApi, communityPage } from './community';
 import { unsubscribeRoute } from './alerts/unsubscribe';
 import { raceSummaryEn, raceSummaryKo } from './raceSummary.ts';
@@ -62,6 +66,10 @@ export interface SiteEnv extends GaEnv {
   COMMUNITY_SUPABASE_URL?: string;
   /** 휴대폰 알림 VAPID 공개키 (Pages 비밀값). 브라우저가 /api/push/key 로 받아 구독에 쓴다 — 공개키라 내보내도 된다 */
   VAPID_PUBLIC_KEY?: string;
+  /** 지역별 방문 집계용 비밀 토큰 (Pages 비밀값 — DB private_settings 의 해시와 맞아야 센다. 없으면 집계 안 함) */
+  REGION_STAT_TOKEN?: string;
+  /** 후원 감사 메일(Resend) 키 — 알림 메일 cron 워커와 같은 키를 Pages 비밀값으로도 넣어야 한다. 없으면 메일만 '키 없음' (등록은 됨) */
+  RESEND_API_KEY?: string;
 }
 type Env = SiteEnv;
 
@@ -166,12 +174,14 @@ const countryCrumb = (r: RaceMeta) => `${r.country_code === 'KR' ? '국내' : r.
 const raceLi = (x: RaceMeta) =>
   `<li><a href="/r/${encodeURIComponent(x.id)}">${esc(x.name_ko)} ${x.race_date.slice(0, 4)}</a> — ${fmt(x.race_date)} · ${esc(whereOf(x))}</li>`;
 const RELATED_MAX = 8;
+/** localeCompare(x, 'ko') 는 부를 때마다 정렬기를 새로 만들어 느리다 — 같은 순서를 내는 정렬기를 한 번만 만든다 */
+const KO = new Intl.Collator('ko');
 
 /** 같은 지역(국내는 시·도, 해외는 나라)·같은 달 대회 고르기 (한국어·영어 공통) */
 function relatedPick(r: RaceMeta, list: RaceMeta[], today: string, hasArea: boolean) {
   const kr = r.country_code === 'KR';
   const ok = (x: RaceMeta) => x.id !== r.id && !isCancelled(x);
-  const byDate = (a: RaceMeta, b: RaceMeta) => a.race_date.localeCompare(b.race_date) || a.name_ko.localeCompare(b.name_ko, 'ko');
+  const byDate = (a: RaceMeta, b: RaceMeta) => (a.race_date < b.race_date ? -1 : a.race_date > b.race_date ? 1 : KO.compare(a.name_ko, b.name_ko));
   const pv = kr ? provinceOf(r) : null;
   const area = !hasArea
     ? []
@@ -450,26 +460,69 @@ function eventLd(r: RaceMeta, url: string, desc: string, lang: Lang = 'ko') {
   return [ev, bc];
 }
 
-interface FullData {
-  races: RaceMeta[];
+interface DetailMeta {
   packages?: { race_id: string; agency_id: string }[];
   agencies?: { id: string }[];
   costs?: { race_id: string }[];
 }
-// 워커 인스턴스마다 전체 파일(/d/f-<hash>.json)을 10분 동안 기억해 둔다
-let cache: { at: number; byId: Map<string, RaceMeta>; list: RaceMeta[]; full: FullData } | null = null;
-export async function loadRaces(req: Request, env: Env) {
-  if (!cache || Date.now() - cache.at > 600_000) {
-    if (!FULL_PATH) throw new Error('no full data path');
-    const r = await env.ASSETS.fetch(new URL(FULL_PATH, req.url).toString());
-    if (!r.ok) throw new Error(`full data ${r.status}`);
-    const j = (await r.json()) as FullData;
-    cache = { at: Date.now(), byId: new Map(j.races.map((x) => [x.id, x])), list: j.races, full: j };
+/** 러닝톡 페이지가 대회 이름을 붙일 때만 쓴다 (names.json) */
+export interface RaceName {
+  id: string;
+  name_ko: string;
+  name_en?: string;
+}
+/** '관련 대회' 후보 한 줄: 목록 필드 + 원래 순서(i) — 후보를 합쳐도 예전 전체 목록 순서대로 정렬되게 */
+type PoolRace = RaceMeta & { i: number };
+
+/**
+ * 대회 데이터 조각 (scripts/data-split.mjs 의 buildParts). 전체 파일(9.6MB)을 요청마다·10분마다 파싱하던 것을 없애려고,
+ * 필요한 조각(대회 id 하나의 묶음 ≈75KB, 관련 대회 후보 수백 줄)만 env.ASSETS 로 읽는다.
+ * 조각 주소에 전체 파일 해시가 들어 있어(데이터가 바뀌면 주소가 바뀐다) 파싱 결과를 워커 안에 계속 둬도 낡지 않는다.
+ */
+const PARTS = FULL_PATH ? `/d/x-${FULL_PATH.slice('/d/f-'.length, -'.json'.length)}` : '';
+const SHARDS = 128;
+/** scripts/data-split.mjs 의 shardOf 와 같은 식 (FNV-1a 32비트) */
+function shardOf(id: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193) >>> 0;
+  return h % SHARDS;
+}
+const partCache = new Map<string, Promise<unknown>>();
+function loadPart<T>(req: Request, env: Env, name: string, build: (j: any) => T): Promise<T> {
+  if (!PARTS) return Promise.reject(new Error('no full data path'));
+  const path = `${PARTS}/${name}`;
+  let p = partCache.get(path) as Promise<T> | undefined;
+  if (!p) {
+    p = (async () => {
+      const r = await env.ASSETS.fetch(new URL(path, req.url).toString());
+      if (!r.ok) throw new Error(`data part ${name} ${r.status}`);
+      return build(await r.json());
+    })();
+    partCache.set(path, p);
+    // 실패는 기억하지 않는다 (다음 요청이 다시 시도)
+    p.catch(() => partCache.get(path) === p && partCache.delete(path));
   }
-  return cache;
+  return p;
 }
 async function raceById(req: Request, env: Env, id: string): Promise<RaceMeta | undefined> {
-  return (await loadRaces(req, env)).byId.get(id);
+  const byId = await loadPart(req, env, `s${String(shardOf(id)).padStart(3, '0')}.json`, (j: { races: RaceMeta[] }) => new Map(j.races.map((x) => [x.id, x])));
+  return byId.get(id);
+}
+const loadMeta = (req: Request, env: Env) => loadPart<DetailMeta>(req, env, 'meta.json', (j) => j);
+/** 같은 지역(국내는 국내 전체, 해외는 나라)·같은 달 후보를 합쳐 원래 목록 순서로 (relatedPick 이 거르고 정렬한다) */
+async function relatedPool(req: Request, env: Env, r: RaceMeta): Promise<RaceMeta[]> {
+  const ident = (j: PoolRace[]) => j;
+  const area = r.country_code === 'KR' ? 'kr' : r.country_code?.toLowerCase();
+  const [a, m] = await Promise.all([
+    area ? loadPart(req, env, `g-${area}.json`, ident).catch(() => [] as PoolRace[]) : [],
+    loadPart(req, env, `g-${r.race_date.slice(0, 7)}.json`, ident).catch(() => [] as PoolRace[]),
+  ]);
+  const seen = new Set(a.map((x) => x.id));
+  return [...a, ...m.filter((x) => !seen.has(x.id))].sort((x, y) => x.i - y.i);
+}
+/** 러닝톡 페이지용 (id·이름만). 대회 한 건이 필요한 곳은 raceById 를 쓴다 */
+export async function loadRaces(req: Request, env: Env): Promise<{ list: RaceName[] }> {
+  return { list: await loadPart<RaceName[]>(req, env, 'names.json', (j) => j) };
 }
 
 async function withRaceMeta(req: Request, env: Env, id: string, lang: Lang = 'ko'): Promise<Response> {
@@ -511,7 +564,8 @@ async function withRaceMeta(req: Request, env: Env, id: string, lang: Lang = 'ko
   // '"' 까지 여기서 바꾸면 &amp;quot; 로 이중 이스케이프된다. scripts/og-check.mjs 가 이중 이스케이프를 잡는다
   const set = (content: string) => ({ element: (el: Element) => el.setAttribute('content', content.replaceAll('&', '&amp;')) });
   const today = todayKst();
-  const related = en ? relatedHtmlEn(race, cache?.list ?? [], today) : relatedHtml(race, cache?.list ?? [], today);
+  const pool = await relatedPool(req, env, race).catch(() => [] as RaceMeta[]);
+  const related = en ? relatedHtmlEn(race, pool, today) : relatedHtml(race, pool, today);
   const faq = en ? faqLdEn(race, today) : faqLd(race, today);
   const lds = [...eventLd(race, canonical, desc, lang), ...(faq ? [faq] : [])];
 
@@ -583,30 +637,32 @@ const json = (body: BodyInit | null, status = 200) =>
 
 /** 대회 하나의 상세: 전체 필드 + 그 대회 패키지·여행사 + 그 나라 경비 기준 (CostCalculator 의 costFor 와 같은 규칙) */
 async function raceDetailJson(req: Request, env: Env, id: string): Promise<Response> {
-  let data: Awaited<ReturnType<typeof loadRaces>>;
+  let race: RaceMeta | undefined;
+  let meta: DetailMeta;
   try {
-    data = await loadRaces(req, env);
+    [race, meta] = await Promise.all([raceById(req, env, id), loadMeta(req, env)]);
   } catch {
     return json(JSON.stringify({ _notice: DATA_NOTICE, error: 'unavailable' }), 503);
   }
-  const race = data.byId.get(id);
   if (!race) return json(JSON.stringify({ _notice: DATA_NOTICE, error: 'not_found' }), 404);
   return json(
     JSON.stringify({
       _notice: DATA_NOTICE,
       race,
-      packages: (data.full.packages ?? []).filter((p) => p.race_id === race.id),
+      packages: (meta.packages ?? []).filter((p) => p.race_id === race.id),
       // 여행사는 전부(몇 곳뿐) — 패키지가 없는 대회도 여행사 탭이 여행사 목록을 보인다 (PackageTable)
-      agencies: data.full.agencies ?? [],
-      costs: (data.full.costs ?? []).filter((c) => c.race_id === race.country_code),
+      agencies: meta.agencies ?? [],
+      costs: (meta.costs ?? []).filter((c) => c.race_id === race.country_code),
     }),
   );
 }
 
-export async function siteFetch(req: Request, env: SiteEnv): Promise<Response> {
+export async function siteFetch(req: Request, env: SiteEnv, ctx?: WaitCtx): Promise<Response> {
   const url = new URL(req.url);
   if (url.pathname === '/api/admin/ga') return gaRoute(req, env);
+  if (url.pathname === '/api/admin/thanks-mail') return thanksMailRoute(req, env);
   if (url.pathname === '/api/community') return communityApi(req, env);
+  if (url.pathname === '/api/visit') return visitRoute(req, env, ctx, sameSite(req));
   if (url.pathname === '/api/push/key') {
     // 공개키 모양(base64url 65바이트 = 87자)만 내보낸다 — 비밀값 칸을 잘못 넣었어도 다른 값이 새지 않게
     const key = env.VAPID_PUBLIC_KEY?.trim() ?? '';
@@ -640,11 +696,8 @@ export async function siteFetch(req: Request, env: SiteEnv): Promise<Response> {
   const feed = url.pathname.match(/^\/cal\/u\/([^/]{1,200})\.ics$/);
   if (feed) {
     const findRaces = async (ids: string[]) => {
-      const { byId } = await loadRaces(req, env);
-      return ids.flatMap((id) => {
-        const race = byId.get(id);
-        return race ? [{ race, cancelled: isCancelled(race) }] : [];
-      });
+      const found = await Promise.all(ids.map((id) => raceById(req, env, id)));
+      return found.flatMap((race) => (race ? [{ race, cancelled: isCancelled(race) }] : []));
     };
     return feedRoute(req, env, feed[1], findRaces, racePage);
   }
