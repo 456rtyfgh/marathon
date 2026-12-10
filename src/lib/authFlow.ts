@@ -66,6 +66,12 @@ export function enabledProviders(raw: string | undefined, native: boolean): Soci
   return PROVIDERS.filter((p) => want.has(p));
 }
 
+/** Supabase /auth/v1/settings 의 external 에서 켜진 공급자만 (대시보드에서 켜면 다시 배포 없이 버튼이 보인다). 앱에서는 없음 */
+export function providersFromSettings(external: Record<string, unknown> | null | undefined, native: boolean): SocialProvider[] {
+  if (native || !external) return [];
+  return PROVIDERS.filter((p) => external[p] === true);
+}
+
 const NICK_MIN = 2;
 const NICK_MAX = 16;
 

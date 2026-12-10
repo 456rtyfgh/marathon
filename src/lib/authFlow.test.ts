@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { enabledProviders, needsOnboarding, nextStep, nicknameProblem, suggestNickname, type AuthEvent, type AuthStep } from './authFlow.ts';
+import { enabledProviders, providersFromSettings, needsOnboarding, nextStep, nicknameProblem, suggestNickname, type AuthEvent, type AuthStep } from './authFlow.ts';
 
 const spam = (t: string) => (/카지노|casino/i.test(t) ? 'spam' : null);
 const run = (start: AuthStep, evs: AuthEvent[]) => {
@@ -87,4 +87,10 @@ test('needsOnboarding: 동의 기록 없음 또는 닉네임 없음', () => {
   assert.equal(needsOnboarding({ nickname: '러너' }, { policy_version: '2026-11-09' }), false);
   assert.equal(needsOnboarding({ nickname: '  ' }, { policy_version: '2026-11-09' }), true);
   assert.equal(needsOnboarding(null, { policy_version: '2026-11-09' }), false); // 프로필은 아직 불러오는 중
+});
+
+test('providersFromSettings: Supabase 에서 켜진 것만, 앱은 없음', () => {
+  assert.deepEqual(providersFromSettings({ email: true, google: true, kakao: false }, false), ['google']);
+  assert.deepEqual(providersFromSettings({ google: true, kakao: true }, true), []);
+  assert.deepEqual(providersFromSettings(undefined, false), []);
 });

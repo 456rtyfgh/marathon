@@ -19,6 +19,7 @@ import {
   type AuthEvent,
   type AuthStep,
   type SocialProvider,
+  providersFromSettings,
 } from '../lib/authFlow';
 import { WithdrawForm } from './WithdrawForm';
 import { PolicyNotice } from './PolicyNotice';
@@ -385,7 +386,26 @@ export function AuthForm({ onClose, initial = 'in' }: { onClose: () => void; ini
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [info, setInfo] = useState('');
-  const providers = enabledProviders(import.meta.env.VITE_AUTH_PROVIDERS, isNative());
+  const [providers, setProviders] = useState<SocialProvider[]>(() => enabledProviders(import.meta.env.VITE_AUTH_PROVIDERS, isNative()));
+  // Supabase 에서 켜 둔 소셜 로그인을 읽어 버튼을 보인다 (실패하면 설정값만)
+  useEffect(() => {
+    if (isNative()) return;
+    const url = import.meta.env.VITE_SUPABASE_URL;
+    const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
+    if (!url || !key) return;
+    let alive = true;
+    fetch(`${url}/auth/v1/settings`, { headers: { apikey: key } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!alive || !d) return;
+        const on = providersFromSettings(d.external, false);
+        setProviders(on);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // 시트가 열려 있는 동안은 AuthBar 의 닉네임 창이 따로 뜨지 않는다. 닉네임을 정하다 닫으면 다시 띄우지 않는다
   const stepRef = useRef(step);
