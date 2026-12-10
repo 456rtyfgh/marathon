@@ -65,7 +65,7 @@ function fail(code: string, status: number, upstream?: number): Response {
 }
 
 /** Supabase rpc/is_admin 을 그 사용자 토큰으로. true 만 관리자, 그 밖 상태는 false, 네트워크·5xx 는 null(확인 불가) */
-async function isAdmin(sbUrl: string, sbKey: string, token: string, fetchFn: FetchFn): Promise<boolean | null> {
+export async function isAdmin(sbUrl: string, sbKey: string, token: string, fetchFn: FetchFn): Promise<boolean | null> {
   let res: Response;
   try {
     res = await fetchFn(`${sbUrl.replace(/\/+$/, '')}/rest/v1/rpc/is_admin`, {
