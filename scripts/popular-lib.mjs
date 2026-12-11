@@ -13,6 +13,9 @@ const BAD = [
   'fuck', 'shit', 'bitch', 'porn', 'pussy', 'asshole', 'nigg',
 ];
 
+// 운영자가 추천 검색어에서 내린 말 (빈칸 지운 소문자에 포함되면 뺀다) — 검색 자체는 그대로 된다
+const HIDDEN = ['고구려'];
+
 const EMAIL = /@/;
 const URL_LIKE = /https?:|www\.|:\/\/|\.(com|net|org|co|kr|io|me|app|xyz|info|biz)(\/|$|\b)/i;
 // 전화번호·주민번호 꼴: 숫자가 8개 이상이거나 하이픈 묶음
@@ -30,6 +33,7 @@ export function isSafeTerm(raw) {
   if (/[ㄱ-ㅣ]/.test(term)) return false;
   const flat = term.toLowerCase().replace(/\s+/g, '');
   if (BAD.some((b) => flat.includes(b))) return false;
+  if (HIDDEN.some((b) => flat.includes(b))) return false;
   return true;
 }
 
