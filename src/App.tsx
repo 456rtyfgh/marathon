@@ -1042,7 +1042,7 @@ function Main() {
                     setQ(e.target.value);
                     setSuggestOpen(true);
                   }}
-                  onFocus={() => q.trim() && setSuggestOpen(true)}
+                  onFocus={() => setSuggestOpen(true)}
                   onBlur={() => setSuggestOpen(false)}
                   onKeyDown={onSearchKey}
                   role="combobox"
@@ -1052,7 +1052,7 @@ function Main() {
                   aria-activedescendant={suggestAt >= 0 && suggestAt < typeahead.length ? suggestOptionId(suggestAt) : undefined}
                   autoComplete="off"
                   placeholder={t('search.placeholder')}
-                  className="h-11 w-full rounded-ctl border border-line bg-surface pr-3 pl-9 text-[16px] outline-none transition-colors placeholder:text-ink-3 focus:border-ink sm:h-10 sm:text-[15px]"
+                  className={`h-11 w-full rounded-ctl border border-line bg-surface pr-3 pl-9 text-[16px] outline-none transition-colors placeholder:text-ink-3 focus:border-ink sm:h-10 sm:text-[15px] ${typeahead.length ? 'rounded-b-none border-b-transparent shadow-[0_8px_24px_var(--shadow-strong)] focus:border-b-transparent' : ''}`}
                 />
               </label>
               <SearchSuggest items={typeahead} q={dq} active={suggestAt} onHover={setSuggestAt} onPick={pickSuggest} />

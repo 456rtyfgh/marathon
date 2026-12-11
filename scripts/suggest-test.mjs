@@ -21,7 +21,7 @@ const run = (q) => {
   return searchSuggestions({ q, index, popular, chips, lang: 'ko' });
 };
 
-check('빈 검색어는 없음', run('').length === 0 && run('  ').length === 0);
+check('빈 검색어는 많이 찾는 검색어', run('').length > 0 && run('').every((x) => x.kind === 'popular') && run('')[0].term === '서울', run('').map((x) => x.term).join(','));
 for (const q of ['서', '서울', '서울하', '도쿄', '부산', 'jtbc', '춘천', '마라톤', '일본']) {
   const s = run(q);
   const terms = s.map((x) => x.term);

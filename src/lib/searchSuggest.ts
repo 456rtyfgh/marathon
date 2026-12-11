@@ -5,7 +5,7 @@ import type { Lang } from '../i18n/lang.ts';
 
 /*
  * 검색창 자동완성 (입력하는 동안 검색창 바로 밑에 뜨는 목록). Node 로도 돌려 보므로 import 는 확장자 .ts.
- * 순서: (1) 많이 찾는 검색어 중 지금 친 말로 시작·포함하는 것  (2) 이름이 맞는 대회  (3) 관련 검색어 칩에서 남은 것.
+ * 검색어가 비면 많이 찾는 검색어. 순서: (1) 많이 찾는 검색어 중 지금 친 말로 시작·포함하는 것  (2) 이름이 맞는 대회  (3) 관련 검색어 칩에서 남은 것.
  * 쓰는 중인 끝 글자도 맞춘다 ('서울하' → '서울하프'): 자모로 바꿔 비교.
  * 결과 0개인 말·지금 친 말과 같은 말은 넣지 않는다.
  */
@@ -28,7 +28,8 @@ export function searchSuggestions(args: {
   const { q, index, popular, chips, lang } = args;
   const max = args.max ?? MAX_SUGGEST;
   const qn = normalize(q);
-  if (!qn) return [];
+  // 비어 있으면 (검색창만 누른 상태) 많이 찾는 검색어 — 구글 검색창처럼
+  if (!qn) return chips.filter((c) => resultCount(index, c.term) > 0).slice(0, max).map((c) => ({ term: c.term, kind: 'popular' as const }));
   const qj = toJamo(qn);
   const out: Suggestion[] = [];
   const used = new Set<string>([qn]);
