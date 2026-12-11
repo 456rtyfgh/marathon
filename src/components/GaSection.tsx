@@ -27,6 +27,16 @@ const CARDS: [keyof GaTotals, Key][] = [
   ['pageViews', 'ga.card.pageViews'],
 ];
 
+/** 숫자 뒤 단위 (한국어 화면만 — 영어는 열 이름으로 충분). 사람 수 '명', 세션·조회·횟수 '회' */
+type Unit = 'people' | 'times';
+const UNIT_KO: Record<Unit, string> = { people: '명', times: '회' };
+const CARD_UNIT: Partial<Record<keyof GaTotals, Unit>> = { activeUsers: 'people', newUsers: 'people', sessions: 'times', pageViews: 'times' };
+function U({ unit }: { unit?: Unit }) {
+  const { lang } = useLang();
+  if (!unit || lang !== 'ko') return null;
+  return <span className="ml-0.5 text-[0.62em] font-semibold text-ink-2">{UNIT_KO[unit]}</span>;
+}
+
 export default function GaSection() {
   const { lang, t } = useLang();
   const [range, setRange] = useState<GaRange>('28d');
@@ -102,7 +112,10 @@ export default function GaSection() {
               <div key={k} className="min-w-0 rounded-box bg-surface px-4 py-3">
                 <dt className="text-[13px] leading-snug text-ink-3">{t(label)}</dt>
                 <dd className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="num text-[26px] leading-none font-bold">{cardValue(k, report.totals[k].value, lang)}</span>
+                  <span className="num text-[26px] leading-none font-bold">
+                    {cardValue(k, report.totals[k].value, lang)}
+                    <U unit={CARD_UNIT[k]} />
+                  </span>
                   <Delta m={report.totals[k]} />
                 </dd>
               </div>
@@ -114,21 +127,23 @@ export default function GaSection() {
           <Trend days={report.daily} />
 
           <div className="grid gap-6 lg:grid-cols-2">
-            <RankList title={t('ga.t.channels')} col={t('ga.col.sessions')} rows={report.channels} />
-            <RankList title={t('ga.t.sourceMedium')} col={t('ga.col.sessions')} rows={report.sourceMedium} />
-            <RankList title={t('ga.t.countries')} col={t('ga.col.users')} rows={report.countries} />
+            <RankList title={t('ga.t.channels')} col={t('ga.col.sessions')} unit="times" rows={report.channels} />
+            <RankList title={t('ga.t.sourceMedium')} col={t('ga.col.sessions')} unit="times" rows={report.sourceMedium} />
+            <RankList title={t('ga.t.countries')} col={t('ga.col.users')} unit="people" rows={report.countries} />
             <RankList
               title={t('ga.t.devices')}
               col={t('ga.col.users')}
+              unit="people"
               rows={report.devices.map((r) => {
                 const k = `ga.device.${r.label.toLowerCase()}`;
                 return hasKey(k) ? { ...r, label: t(k) } : r;
               })}
             />
-            <RankList title={t('ga.t.pages')} col={t('ga.col.views')} rows={report.pages} wrap />
+            <RankList title={t('ga.t.pages')} col={t('ga.col.views')} unit="times" rows={report.pages} wrap />
             <RankList
               title={t('ga.t.events')}
               col={t('ga.col.count')}
+              unit="times"
               rows={report.events.map((r) => {
                 const k = `ga.event.${r.label}`;
                 // 이벤트 코드명(race_view 등)은 보이지 않게 — 번역 없는 것만 코드명 그대로
@@ -254,7 +269,7 @@ function Trend({ days }: { days: GaDay[] }) {
 }
 
 /** 표 한 덩어리: 값 막대가 깔린 순위 목록 (기존 Stats 목록과 같은 모양). wrap = 긴 경로를 줄바꿈해 다 보인다 */
-function RankList({ title, col, rows, wrap }: { title: string; col: string; rows: GaRow[]; wrap?: boolean }) {
+function RankList({ title, col, rows, wrap, unit }: { title: string; col: string; rows: GaRow[]; wrap?: boolean; unit?: Unit }) {
   const { lang, t } = useLang();
   const max = Math.max(1, ...rows.map((r) => r.value));
   return (
@@ -281,7 +296,10 @@ function RankList({ title, col, rows, wrap }: { title: string; col: string; rows
                     </span>
                   )}
                 </span>
-                <span className="num shrink-0 text-[15px] font-semibold">{fmtNum(r.value, lang)}</span>
+                <span className="num shrink-0 text-[15px] font-semibold">
+                  {fmtNum(r.value, lang)}
+                  <U unit={unit} />
+                </span>
               </span>
             </li>
           ))}
@@ -361,8 +379,8 @@ function Realtime() {
           </p>
           {err ? <Note tone="error">{errText(err, t)}</Note> : null}
           <div className="grid gap-5 sm:grid-cols-2">
-            <RankList title={t('ga.rt.countries')} col={t('ga.col.users')} rows={data.countries} />
-            <RankList title={t('ga.rt.pages')} col={t('ga.col.users')} rows={data.pages} />
+            <RankList title={t('ga.rt.countries')} col={t('ga.col.users')} unit="people" rows={data.countries} />
+            <RankList title={t('ga.rt.pages')} col={t('ga.col.users')} unit="people" rows={data.pages} />
           </div>
         </>
       )}

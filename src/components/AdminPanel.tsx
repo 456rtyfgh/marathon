@@ -857,7 +857,10 @@ function Stats({ races }: { races: Race[] }) {
             ).map(([l, v]) => (
               <div key={l} className="rounded-box bg-surface px-4 py-3">
                 <dt className="text-[13px] text-ink-3">{l}</dt>
-                <dd className="num mt-0.5 text-[26px] leading-none font-bold">{v.toLocaleString()}</dd>
+                <dd className="num mt-0.5 text-[26px] leading-none font-bold">
+                  {v.toLocaleString()}
+                  <span className="ml-0.5 text-[16px] font-semibold text-ink-2">회</span>
+                </dd>
               </div>
             ))}
           </dl>
@@ -867,7 +870,7 @@ function Stats({ races }: { races: Race[] }) {
               <h3 className="mb-2 text-[15px] font-bold">일별 방문</h3>
               <div className="flex h-28 items-end gap-[3px]">
                 {daily.map((d) => (
-                  <div key={d.key} className="group relative flex-1" title={`${d.key} · ${d.n}`}>
+                  <div key={d.key} className="group relative flex-1" title={`${d.key} · ${d.n.toLocaleString()}회`}>
                     <div className="rounded-t-[2px] bg-accent" style={{ height: `${Math.max(4, (d.n / maxDay) * 108)}px` }} />
                   </div>
                 ))}
@@ -901,7 +904,10 @@ function Stats({ races }: { races: Race[] }) {
                             {label(ev, r.key)}
                             {(seen.get(label(ev, r.key)) ?? 0) > 1 && <span className="ml-1.5 text-[13px] text-ink-3">{r.key}</span>}
                           </span>
-                          <span className="num text-[15px] font-semibold">{r.n.toLocaleString()}</span>
+                          <span className="num shrink-0 text-[15px] font-semibold">
+                            {r.n.toLocaleString()}
+                            <span className="ml-0.5 text-[12px] font-semibold text-ink-2">회</span>
+                          </span>
                         </span>
                       </li>
                     ))}
