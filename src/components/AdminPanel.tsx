@@ -3,13 +3,15 @@ import { CloseButton, Tabs, Button, Note, inputCls } from './ui';
 import type { Race, ExternalKind, Region, Course, EntryType, Confidence, Discipline } from '../lib/types';
 import { REGIONS, COURSES, ENTRY_LABEL, CONFIDENCE_LABEL, KIND_LABEL, DISCIPLINES, DISCIPLINE_LABEL } from '../lib/types';
 import {
-  adminUpsertRace, adminDeleteRace, adminAddExternalReview, adminListMembers, adminConfirmMember, adminStats,
+  adminUpsertRace, adminDeleteRace, adminAddExternalReview, adminListMembers, adminMemberCounts, adminConfirmMember, adminStats,
   loadRaceRequests, adminResolveRequest, adminSetSoldOut, soldOutReportRaceId, loadSoldOutDates, loadAllRaces,
   type Member, type StatRow, type RaceRequest,
 } from '../lib/data';
 import { entryStatusByDate, fmtDate, safeUrl, STATUS_LABEL, todayISO } from '../lib/util';
 import GaSection from './GaSection';
 import AdminCommunity from '../community/AdminCommunity';
+import AdminRanking from './AdminRanking';
+import { AdminThanks } from './AdminThanks';
 import AdminSortBar from './AdminSortBar';
 import {
   sortRaces, raceOptionLabel, sortRequests, mergeStatRows, RACE_SORT_LABEL, RACE_SORT_DESC, REQUEST_SORT_LABEL, REQUEST_SORT_DESC,
@@ -50,7 +52,7 @@ const EMPTY: Race = {
   elevation_gain: null,
 };
 
-type AdminTab = 'stats' | 'race' | 'reports' | 'ext' | 'members' | 'community';
+type AdminTab = 'stats' | 'race' | 'reports' | 'ext' | 'members' | 'community' | 'ranking' | 'thanks';
 
 export default function AdminPanel({ races, onClose, onSaved }: { races: Race[]; onClose: () => void; onSaved: () => void }) {
   const [tab, setTab] = useState<AdminTab>('stats');
@@ -93,6 +95,8 @@ export default function AdminPanel({ races, onClose, onSaved }: { races: Race[];
           ['ext', '다른 곳 후기 링크'],
           ['members', '회원'],
           ['community', '커뮤니티'],
+          ['ranking', '러너'],
+          ['thanks', '후원자'],
         ]}
       />
 
@@ -115,6 +119,8 @@ export default function AdminPanel({ races, onClose, onSaved }: { races: Race[];
         {tab === 'ext' && <ExtForm races={races} onSaved={onSaved} />}
         {tab === 'members' && <Members />}
         {tab === 'community' && <AdminCommunity />}
+        {tab === 'ranking' && <AdminRanking races={full ?? races} />}
+        {tab === 'thanks' && <AdminThanks />}
       </div>
     </div>
   );
@@ -694,12 +700,17 @@ const dt = (s: string | null) =>
 /** 가입 확인 메일이 스팸함으로 가서 막힌 회원을 직접 인증 처리한다 */
 function Members() {
   const [rows, setRows] = useState<Member[] | null>(null);
+  const [counts, setCounts] = useState<{ total: number; unconfirmed: number; new7d: number } | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
 
+  // 목록은 최근 500명까지만 온다 → 회원 수는 따로 센다
   const load = () =>
-    adminListMembers()
-      .then(setRows)
+    Promise.all([adminListMembers(), adminMemberCounts()])
+      .then(([r, c]) => {
+        setRows(r);
+        setCounts(c);
+      })
       .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
   useEffect(() => {
     load();
@@ -708,12 +719,14 @@ function Members() {
   if (err) return <Note tone="error">{err}</Note>;
   if (!rows) return <p className="text-[15px] text-ink-3">불러오는 중</p>;
 
-  const pending = rows.filter((r) => !r.confirmed_at).length;
+  const total = counts?.total ?? rows.length;
+  const pending = counts?.unconfirmed ?? rows.filter((r) => !r.confirmed_at).length;
   return (
     <div className="space-y-4">
       <p className="text-[15px] leading-relaxed text-ink-2">
-        회원 <strong className="num text-[17px] text-ink">{rows.length}</strong>명, 메일 인증 전{' '}
-        <strong className="num text-[17px] text-ink">{pending}</strong>명. 인증 메일을 못 받았다고 연락 온 회원은 여기서 바로 인증해 줄 수 있습니다.
+        회원 <strong className="num text-[17px] text-ink">{total}</strong>명
+        {counts && <> (최근 7일 +{counts.new7d})</>}, 메일 인증 전 <strong className="num text-[17px] text-ink">{pending}</strong>명.
+        {total > rows.length && <> 아래 목록은 최근 가입 {rows.length}명.</>} 인증 메일을 못 받았다고 연락 온 회원은 여기서 바로 인증해 줄 수 있습니다.
       </p>
       <ul className="divide-y divide-line rounded-box border border-line bg-surface">
         {rows.map((m) => (
@@ -757,7 +770,8 @@ const EVENT_LABEL: Record<string, string> = {
   official_click: '공식 홈페이지로 넘어간 대회',
   agency_click: '여행사 링크 클릭',
   search: '많이 찾은 검색어',
-  search_empty: '찾았는데 결과가 없던 검색어 (추가 후보)',
+  search_empty: '전체에서도 결과가 없던 검색어 (추가 후보)',
+  search_filtered_empty: '필터 때문에 결과가 없던 검색어 (필터를 풀거나 끝난 대회에는 있음)',
   place: '지도·지역에서 고른 곳',
   filter: '많이 쓴 필터',
   race_tab: '상세에서 본 탭',

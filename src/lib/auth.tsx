@@ -4,8 +4,7 @@ import { supabase, hasSupabase } from './supabase';
 import type { Profile } from './types';
 import { CONTACT_EMAIL, POLICY_VERSION, type ConsentRecord } from './policy';
 import { useLang, translate as tr, type Lang } from '../i18n';
-
-export type SignUpResult = 'signed_in' | 'check_email' | 'already_exists';
+import { needsOnboarding as needsOnboardingFor, type SocialProvider } from './authFlow';
 
 interface AuthState {
   session: Session | null;
@@ -17,8 +16,16 @@ interface AuthState {
   justConfirmed: boolean;
   clearFlags: () => void;
   signIn: (email: string, password: string) => Promise<void>;
-  /** consent 는 가입 화면의 동의 기록 — user_metadata 에 닉네임과 같이 남는다 */
-  signUp: (email: string, password: string, nickname: string, consent: ConsentRecord) => Promise<SignUpResult>;
+  /** 이메일로 6자리 코드 보내기 — 없는 주소면 가입도 같이 된다 (shouldCreateUser) */
+  sendEmailCode: (email: string) => Promise<void>;
+  /** 메일의 코드로 로그인. 처음 들어온 사용자(동의 기록 없음)면 true — 닉네임 정하기가 이어진다 */
+  verifyEmailCode: (email: string, code: string) => Promise<{ needsNickname: boolean }>;
+  /** 카카오·구글로 계속하기 (페이지가 공급자로 넘어갔다 돌아온다) */
+  signInWithProvider: (provider: SocialProvider) => Promise<void>;
+  /** 처음 들어온 사용자의 닉네임·동의 기록 저장 — 예전 가입(signUp)과 같은 곳: profiles.nickname + user_metadata(ConsentRecord) */
+  completeOnboarding: (nickname: string, optional: Record<string, boolean>) => Promise<void>;
+  /** 로그인했는데 동의 기록이 없거나 닉네임이 비어 있음 */
+  needsOnboarding: boolean;
   resendConfirm: (email: string) => Promise<void>;
   sendReset: (email: string) => Promise<void>;
   /** 메일로 받은 숫자 코드로 인증 (링크가 안 열리거나 다른 기기에서 메일을 볼 때) */
@@ -44,7 +51,11 @@ const Ctx = createContext<AuthState>({
   justConfirmed: false,
   clearFlags: () => {},
   signIn: noop,
-  signUp: async () => 'check_email',
+  sendEmailCode: noop,
+  verifyEmailCode: async () => ({ needsNickname: false }),
+  signInWithProvider: noop,
+  completeOnboarding: noop,
+  needsOnboarding: false,
   resendConfirm: noop,
   sendReset: noop,
   verifyCode: noop,
@@ -166,6 +177,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return supabase;
   };
 
+  const onboarding = !!session?.user && needsOnboardingFor(profile, session.user.user_metadata);
+
   const value: AuthState = {
     session,
     profile,
@@ -180,19 +193,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { error } = await need().auth.signInWithPassword({ email, password });
       if (error) throw new Error(translate(error.message));
     },
-    async signUp(email, password, nickname, consent) {
-      const nick = nickname.trim();
-      if (nick.length < 2 || nick.length > 16) throw new Error(t('authErr.nickLen'));
-      const { data, error } = await need().auth.signUp({
-        email,
-        password,
-        options: { data: { nickname: nick, ...consent }, emailRedirectTo: redirectTo() },
-      });
+    async sendEmailCode(email) {
+      const { error } = await need().auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: redirectTo() } });
       if (error) throw new Error(translate(error.message));
-      // 메일 인증을 켜두면 이미 있는 이메일도 오류 없이 빈 identities 로 돌아온다.
-      if (data.user && data.user.identities && data.user.identities.length === 0) return 'already_exists';
-      return data.session ? 'signed_in' : 'check_email';
     },
+    async verifyEmailCode(email, code) {
+      const token = code.replace(/\D/g, '');
+      if (token.length < 6) throw new Error(t('authErr.code'));
+      // 가입 확인 메일을 못 받은 채 남은 계정은 type 이 'signup' 인 코드로 온다
+      let last: string | null = null;
+      for (const type of ['email', 'signup'] as const) {
+        const { data, error } = await need().auth.verifyOtp({ email, token, type });
+        if (!error) return { needsNickname: needsOnboardingFor(null, data.user?.user_metadata) };
+        last = error.message;
+      }
+      throw new Error(translate(last ?? ''));
+    },
+    async signInWithProvider(provider) {
+      const { error } = await need().auth.signInWithOAuth({ provider, options: { redirectTo: redirectTo() } });
+      if (error) throw new Error(translate(error.message));
+    },
+    async completeOnboarding(nickname, optional) {
+      // 닉네임 먼저 — 이미 쓰는 닉네임이면 여기서 멈춰 아무것도 저장되지 않고 다시 고를 수 있다
+      await value.updateNickname(nickname);
+      const record: ConsentRecord = {
+        policy_version: POLICY_VERSION,
+        agreed_at: new Date().toISOString(),
+        age14: true,
+        ...(Object.keys(optional).length ? { optional } : {}),
+      };
+      const { data, error } = await need().auth.updateUser({ data: record });
+      if (error) throw new Error(translate(error.message));
+      if (data.user) setSession((s) => (s ? { ...s, user: data.user } : s));
+      setAckedVersion(POLICY_VERSION);
+    },
+    needsOnboarding: onboarding,
     async resendConfirm(email) {
       const { error } = await need().auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectTo() } });
       if (error) throw new Error(translate(error.message));
@@ -248,8 +283,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!supabase) return;
       await supabase.auth.signOut();
     },
+    // 처음 들어온 사용자는 닉네임 정하기에서 동의가 같이 기록되므로 개정 안내를 따로 띄우지 않는다
     policyNoticeDue:
-      !!session?.user && session.user.user_metadata?.policy_version !== POLICY_VERSION && ackedVersion !== POLICY_VERSION,
+      !!session?.user && !onboarding && session.user.user_metadata?.policy_version !== POLICY_VERSION && ackedVersion !== POLICY_VERSION,
     async ackPolicy() {
       const { error } = await need().auth.updateUser({ data: { policy_version: POLICY_VERSION, agreed_at: new Date().toISOString() } });
       if (error) throw new Error(translate(error.message));

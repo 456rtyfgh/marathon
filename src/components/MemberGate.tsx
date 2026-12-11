@@ -7,7 +7,7 @@ export type OnLogin = (mode?: 'in' | 'up', intent?: GateIntent) => void;
 
 /**
  * 비회원이 회원 기능(캘린더 받기·알림 신청·참가 기록)을 눌렀을 때 기능 대신 보이는 안내.
- * [로그인]/[무료 가입] 은 무엇을 하려던 건지(raceId·action) 같이 넘겨 로그인 뒤 그 동작으로 이어진다.
+ * [로그인·가입하고 계속] 은 무엇을 하려던 건지(raceId·action) 같이 넘겨 로그인 뒤 그 동작으로 이어진다.
  */
 export default function MemberGate({
   raceId,
@@ -31,10 +31,7 @@ export default function MemberGate({
       <p className="mt-1 text-[15px] sm:text-[13px] leading-relaxed text-ink-3">{t('member.perks')}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button size="sm" type="button" onClick={() => onLogin('in', intent)}>
-          {t('member.login')}
-        </Button>
-        <Button size="sm" tone="quiet" type="button" onClick={() => onLogin('up', intent)}>
-          {t('member.signup')}
+          {t('member.continue')}
         </Button>
       </div>
     </div>

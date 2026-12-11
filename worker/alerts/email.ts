@@ -18,7 +18,7 @@ import {
   type AlertLang,
   type AlertsDeps,
   type AlertsEnv,
-} from './due';
+} from './due.ts';
 
 export interface EmailEnv extends AlertsEnv {
   RESEND_API_KEY: string;
@@ -30,7 +30,7 @@ export interface EmailEnv extends AlertsEnv {
 
 export const FROM_ADDRESS = 'noreply@marathon82.com';
 const RESEND_URL = 'https://api.resend.com/emails';
-const DEFAULT_ORIGIN = 'https://marathon82.com';
+export const DEFAULT_ORIGIN = 'https://marathon82.com';
 
 // ── 문안 ─────────────────────────────────────────────────────────────────────────────────────
 const L = {
@@ -78,11 +78,11 @@ const dday = (n: number, lang: AlertLang) =>
 
 const raceName = (i: AlertItem, lang: AlertLang) => (lang === 'en' ? i.name_en?.trim() || i.name_ko : i.name_ko);
 
-const esc = (s: string) =>
+export const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /** 공식 주소는 http(s) 만 링크로 (DB 값이지만 혹시 모를 javascript: 등 차단) */
-const safeUrl = (u: string) => (/^https?:\/\//i.test(u ?? '') ? u : '');
+export const safeUrl = (u: string) => (/^https?:\/\//i.test(u ?? '') ? u : '');
 
 export function unsubscribeUrl(origin: string, tokens: string[], lang: AlertLang): string {
   return `${origin}/unsubscribe?t=${tokens.map(encodeURIComponent).join(',')}${lang === 'en' ? '&lang=en' : ''}`;
@@ -158,7 +158,7 @@ ${raceDay ? `<div style="font-size:14px;color:#444;margin-top:2px">${esc(raceDay
 }
 
 // ── 보내기 ───────────────────────────────────────────────────────────────────────────────────
-async function sha256Hex(s: string): Promise<string> {
+export async function sha256Hex(s: string): Promise<string> {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
@@ -169,24 +169,34 @@ export async function idempotencyKey(g: AlertGroup): Promise<string> {
   return `alert-${(await sha256Hex(`${g.email}#${k}`)).slice(0, 48)}`;
 }
 
-type SendResult =
+export type SendResult =
   | { ok: true; id: string | null }
   | { ok: false; kind: 'invalid' | 'quota' | 'auth' | 'transient'; status: number; name: string };
 
 async function resendSend(env: EmailEnv, g: AlertGroup, mail: RenderedEmail, deps: AlertsDeps): Promise<SendResult> {
+  return resendPost(env, { to: g.email, lang: g.lang, key: await idempotencyKey(g), tag: 'race_alert' }, mail, deps);
+}
+
+/** Resend 로 한 통 (재시도·오류 분류 포함). 일정 알림 메일과 일정 발표·변경 메일(scheduleAlerts.ts)이 같이 쓴다 */
+export async function resendPost(
+  env: Pick<EmailEnv, 'RESEND_API_KEY'>,
+  msg: { to: string; lang: AlertLang; key: string; tag: string },
+  mail: RenderedEmail,
+  deps: AlertsDeps,
+): Promise<SendResult> {
   const f = deps.fetch ?? fetch;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const brand = g.lang === 'en' ? L.en.brand : L.ko.brand;
+  const brand = msg.lang === 'en' ? L.en.brand : L.ko.brand;
   const body = JSON.stringify({
     from: `${brand} <${FROM_ADDRESS}>`,
-    to: [g.email],
+    to: [msg.to],
     subject: mail.subject,
     html: mail.html,
     text: mail.text,
     headers: { 'List-Unsubscribe': `<${mail.listUnsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
-    tags: [{ name: 'type', value: 'race_alert' }],
+    tags: [{ name: 'type', value: msg.tag }],
   });
-  const key = await idempotencyKey(g);
+  const key = msg.key;
   let last: SendResult = { ok: false, kind: 'transient', status: 0, name: 'not_sent' };
   for (let i = 0; i < 3; i++) {
     let r: Response;

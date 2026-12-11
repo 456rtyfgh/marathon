@@ -1,5 +1,5 @@
 import './home.css';
-import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import SortMenu from './components/SortMenu';
 import InstallPrompt from './components/InstallPrompt';
 import { MagnifyingGlass, SlidersHorizontal, CaretDown, Check, X, BookmarkSimple, CheckSquare, Plus } from '@phosphor-icons/react';
@@ -32,7 +32,16 @@ import MapSection, { type Scope } from './components/MapSection';
 import { byRaceDate, inDateRange, inScope, matchesAnyStatus, matchesStatus, NO_RANGE, orderRange, picksFromSearch, rangeFromSearch, resolveListPrefs, type DateRange, type ListPicks, type ListSort, type StatusFilter } from './lib/listPrefs';
 import { DISTANCE_BUCKETS, distancesFromSearch, matchesDistances, type DistanceBucket } from './lib/distanceFilter';
 import { matchesPlaces, placeOf } from './lib/places';
-import { buildIndex, searchRaces, suggestRaces } from './lib/search';
+import { buildIndex, searchWithFixes, suggestRaces, type SearchDoc } from './lib/search';
+import { popularInfo, relatedChips } from './lib/relatedSearches';
+import { guChips as guChipsOf, inGu, regionHits, sidoKoOfId } from './lib/regions';
+import { usePopularSearches } from './lib/popularSearches';
+import { emptyKind, FEW_RESULTS, hiddenRaces, type Hidden } from './lib/outsideFilter';
+import SearchAssist from './components/SearchAssist';
+import RelatedChips from './components/RelatedChips';
+import SearchSuggest, { SUGGEST_ID, suggestOptionId } from './components/SearchSuggest';
+import { searchSuggestions, type Suggestion } from './lib/searchSuggest';
+import RegionResults from './components/RegionResults';
 import { scrollToResults, RESULTS_EMPTY_ID } from './lib/scrollToResults';
 import { ResultsAnnouncer } from './components/ResultsAnnouncer';
 import { track, pageView } from './lib/analytics';
@@ -43,6 +52,14 @@ import { PRIVACY_PATH, TERMS_PATH } from './lib/policy';
 import { LEGAL } from './legal/strings';
 import { SEO_LINKS, SEO_LINKS_LABEL } from './lib/seoLinks';
 import { COMMUNITY_NAV, COMMUNITY_PATH, isCommunityPath, stripCommunityQuery } from './community/route';
+import { RUNNERS_OPEN_EVENT, RUNNERS_PATH, isRunnersPath, tabFromSearch, type RunnersTab } from './lib/runners';
+import { loadRunnersPanel, prefetchRunnersPanel } from './lib/runnersChunk';
+import { isApp } from './lib/platform';
+import { GUIDE_KEY, GUIDE_VERSION, cardsFor, finishState, guideModeFor, readGuideState, writeGuideState, type GuideCardId, type GuideState } from './lib/guide';
+import { GuideTour, type GuideActions } from './components/GuideTour';
+import { DonateCard } from './components/DonateCard';
+import { THANKS_PATH, isThanksPath } from './lib/thanks';
+import { thanksT } from './i18n/thanksText';
 
 // 상세·요청·관리 패널은 열 때만 필요하므로 첫 화면 번들에서 뺀다 (목록이 뜬 뒤 미리 받아 둔다 —
 // 처음 열 때 받으면, 탭을 열어 둔 채 새로 배포된 뒤에는 옛 청크가 없어 화면 전체가 깨진다)
@@ -54,6 +71,9 @@ const AdminPanel = lazy(loadAdminPanel);
 const RequestPanel = lazy(loadRequestPanel);
 const loadCommunityPage = () => import('./community/CommunityPage');
 const CommunityPage = lazy(loadCommunityPage);
+const RunnersPanel = lazy(loadRunnersPanel);
+// 명예의 전당(/thanks) — 열 때만 받는다. 앱(isApp) 안에서는 열지 않는다(후원 언급)
+const ThanksPanel = lazy(() => import('./components/ThanksPanel'));
 
 // 지난 대회 '더 보기' 한 번에 붙이는 수
 const PAGE = 80;
@@ -61,6 +81,9 @@ const PAGE = 80;
 const GROUP_PAGE = 12;
 const GROUP_MORE = 24;
 const SHOW_ALL_UNDER = 30;
+
+/** 필터 밖 결과 없음 (렌더마다 새 객체를 만들지 않게 하나만) */
+const NO_HIDDEN: Hidden = { upcoming: [], past: [], total: 0 };
 
 const ENTRY_TYPES: EntryType[] = ['lottery', 'fcfs', 'qualifying', 'open', 'tour_only'];
 
@@ -147,6 +170,21 @@ function Main() {
     stripCommunityQuery();
     setTalkOpen(false);
   };
+  // 러너(지역·완주 지도·랭킹): /runners?tab=… 주소로 들어오거나 메뉴·내 정보 바로가기를 누르면 연다
+  const [runnersOpen, setRunnersOpen] = useState(() => isRunnersPath(location.pathname));
+  const [runnersTab, setRunnersTab] = useState<RunnersTab>(() => tabFromSearch(location.search));
+  const closeRunners = () => {
+    const u = new URL(location.href);
+    if (u.searchParams.has('tab')) {
+      u.searchParams.delete('tab');
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    }
+    setRunnersOpen(false);
+  };
+  // 명예의 전당: /thanks 주소로 들어오거나 메뉴·후원 칸에서 연다. 앱 안에서는 열지 않는다
+  const [thanksOpen, setThanksOpen] = useState(() => !isApp() && isThanksPath(location.pathname));
+  // 사용법 안내: 첫 방문·새 소식은 자동으로, 메뉴 '사용법'·'후원' 은 언제든 (lib/guide)
+  const [guide, setGuide] = useState<{ mode: 'full' | 'news' | 'donate'; cards: GuideCardId[]; saves: boolean } | null>(null);
 
   const reload = (live = false) =>
     loadDataset({ live }).then((d) => {
@@ -215,7 +253,7 @@ function Main() {
   }, [data, remote, deepLinked]);
 
   useEffect(() => {
-    if (!deepLinked || (!selected && talkOpen)) return; // 러닝톡 주소는 CommunityPage 가 맡는다
+    if (!deepLinked || (!selected && (talkOpen || runnersOpen || thanksOpen))) return; // 러닝톡 주소는 CommunityPage, 러너·명예의 전당 주소는 그 패널이 맡는다
     const u = new URL(location.href);
     u.searchParams.delete('r');
     u.pathname = langPath(selected ? `/r/${selected.id}` : '/', lang);
@@ -224,7 +262,7 @@ function Main() {
     document.title = selected
       ? t('title.race', { name: raceName(selected, lang), year: selected.race_date.slice(0, 4) })
       : t('title.home');
-  }, [selected, deepLinked, lang, t, talkOpen]);
+  }, [selected, deepLinked, lang, t, talkOpen, runnersOpen, thanksOpen]);
 
   // 조회 기록은 대회를 열 때만 (언어를 바꿔 제목만 바뀔 때는 남기지 않는다). 제목은 위 효과가 먼저 바꾼다
   useEffect(() => {
@@ -311,7 +349,31 @@ function Main() {
     };
   }, [upcomingRaces, info, status, scope, today]);
   // 검색어에 맞는 대회 (띄어쓰기·다른 표기·꼬리말·오타 — src/lib/search.ts). 필터·정렬을 바꿀 때는 다시 계산하지 않는다
-  const hits = useMemo(() => (dq.trim() ? searchRaces(searchIndex, dq) : null), [searchIndex, dq]);
+  // (한/영 자판이 바뀌어 0개일 때는 바꿔 본 결과 — outcome.fixed 가 있으면 화면에 알린다)
+  const outcome = useMemo(() => (dq.trim() ? searchWithFixes(searchIndex, dq) : null), [searchIndex, dq]);
+  const hits = outcome?.hits ?? null;
+
+  // 지역 이름 검색: '<지역> 지역 대회 N개' 묶음 + 시·도 아래 시·군·구 칩. 고른 값은 검색어가 바뀌면 풀린다 (고른 때의 검색어를 같이 기억)
+  const regionList = useMemo(() => (dq.trim() ? regionHits(searchIndex, dq, lang) : []), [searchIndex, dq, lang]);
+  const [regionSel, setRegionSel] = useState<{ q: string; pick: string | null; gu: string | null }>({ q: '', pick: null, gu: null });
+  const regionNow = regionSel.q === dq.trim() ? regionSel : { q: '', pick: null, gu: null };
+  const pickedRegion = regionList.find((h) => h.key === regionNow.pick);
+  // 구 칩은 시·도 묶음에 딸린 것 — 다른 묶음('광주' 검색의 '경기 광주')을 고르면 광주광역시 구 칩은 걸러도 0개라 숨긴다
+  const sidoHit = !pickedRegion || pickedRegion.kind === 'sido' ? regionList.find((h) => h.kind === 'sido') : undefined;
+  const guChipList = useMemo(() => (sidoHit ? guChipsOf(sidoHit.races, sidoHit.sido!, lang) : []), [sidoHit, lang]);
+  const regionSet = useMemo(() => (pickedRegion ? new Set(pickedRegion.races) : null), [pickedRegion]);
+  const guNow = sidoHit && guChipList.some((c) => c.gu === regionNow.gu) ? regionNow.gu : null;
+
+  // 지도 숫자도 지금 상태 필터를 거친 대회로 센다 (범위는 MapSection 이 scope 로 거른다)
+  const mapRaces = useMemo(
+    () => (status.length ? upcomingRaces.filter((r) => matchesAnyStatus(r, info.get(r)!.status, status, today)) : upcomingRaces),
+    [upcomingRaces, info, status, today],
+  );
+  // 시·도 칩 줄 아래 구·시·군 칩: 국내 시·도를 딱 하나 골랐을 때만. 시·도가 바뀌면(onMapPlaces) 구 선택은 풀린다
+  const [placeGu, setPlaceGu] = useState<{ place: string; gu: string } | null>(null);
+  const placeSido = scope === 'kr' && places.length === 1 ? sidoKoOfId(places[0]) : null;
+  const placeGuChips = useMemo(() => (placeSido ? guChipsOf(mapRaces, placeSido, lang) : []), [placeSido, mapRaces, lang]);
+  const placeGuNow = placeSido && placeGu?.place === places[0] && placeGuChips.some((c) => c.gu === placeGu.gu) ? placeGu.gu : null;
 
   const groups = useMemo(() => {
     const matches = (r: Race) => {
@@ -323,12 +385,17 @@ function Main() {
       if (majorOnly && !r.is_major) return false;
       if (regions.length && !regions.includes(r.region)) return false;
       if (!matchesPlaces(r, x.domestic, places)) return false;
+      if (placeGuNow && !inGu(r, placeSido!, placeGuNow)) return false;
       if (types.length && !types.includes(r.entry_type)) return false;
       if (!matchesDistances(r, dists)) return false;
       if (!inDateRange(r, range)) return false;
       if (!matchesAnyStatus(r, x.status, status, today)) return false;
       if (!x.domestic && r.flight_hours != null && r.flight_hours > maxFlight) return false;
-      if (hits && !hits.has(r)) return false;
+      // 지역 묶음·구 칩을 고르면 그 지역 대회가 기준 (칩에 적힌 수와 같게 — '서울특별시' 는 이름 일치 0개라도 묶음은 서울 대회 전부)
+      if (regionSet || guNow) {
+        if (regionSet && !regionSet.has(r)) return false;
+        if (guNow && !inGu(r, sidoHit!.sido!, guNow)) return false;
+      } else if (hits && !hits.has(r)) return false;
       return true;
     };
     const list = upcomingRaces.filter(matches);
@@ -379,22 +446,66 @@ function Main() {
             ? t('group.saves')
             : t('group.views');
     return [{ key: 'all', title, races: sorted }];
-  }, [upcomingRaces, info, hits, scope, regions, places, types, status, majorOnly, maxFlight, sort, today, ratingMap, favOnly, fav.ids, regOnly, reg.ids, disciplines, dists, range, lang, t]);
+  }, [upcomingRaces, info, hits, scope, regions, places, types, status, majorOnly, maxFlight, sort, today, ratingMap, favOnly, fav.ids, regOnly, reg.ids, disciplines, dists, range, lang, t, regionSet, guNow, sidoHit, placeGuNow, placeSido]);
 
   const shown = groups.reduce((n, g) => n + g.races.length, 0);
   // 검색 결과 0개일 때 '혹시 이 대회인가요?' (필터와 무관하게 다가오는 대회 중). 결과 수(shown)에는 넣지 않는다 → search_empty 기록 그대로
+  // 필터 때문에 안 보이는 대회: 검색어에 맞는데(필터 무관, 지난 대회 포함) 지금 목록에 없는 것. 결과가 0개이거나 몇 개 안 될 때만 찾는다
+  // (지난 대회 포함 색인은 처음 필요할 때 한 번만 만든다 — 데이터·언어가 바뀌기 전까지 다시 만들지 않는다)
+  const needAll = !!dq.trim() && shown <= FEW_RESULTS && remote !== 'loading';
+  const getAllIndex = useMemo(() => {
+    let built: SearchDoc[] | null = null;
+    return () => (built ??= buildIndex([...upcomingRaces, ...pastRaces], lang));
+  }, [upcomingRaces, pastRaces, lang]);
+  const shownSet = useMemo(() => new Set(groups.flatMap((g) => g.races)), [groups]);
+  const hidden = useMemo<Hidden>(() => {
+    if (!needAll) return NO_HIDDEN;
+    const all = [...(hits ?? []), ...searchWithFixes(getAllIndex(), dq).hits];
+    // 지역 묶음·구 칩으로 직접 좁힌 것은 '필터 때문에 안 보이는 대회'가 아니다 → 고른 지역 안의 대회만 센다
+    // 지도 구 칩은 고른 시·도 안의 다른 구만 뺀다 — 다른 시·도 대회는 지금처럼 '시·도 칩 때문에 안 보이는 대회'로 남긴다
+    const inPick = (r: Race) =>
+      (!regionSet || regionSet.has(r)) &&
+      (!guNow || inGu(r, sidoHit!.sido!, guNow)) &&
+      (!placeGuNow || !matchesPlaces(r, isDomestic(r), places) || inGu(r, placeSido!, placeGuNow));
+    // (그 지역 대회는 이름 일치 결과에 없어도 후보 — 목록의 기준과 같게)
+    const pool = regionSet || guNow ? [...(regionSet ?? sidoHit!.races), ...all] : all;
+    return hiddenRaces(regionSet || guNow || placeGuNow ? pool.filter(inPick) : pool, shownSet, todayKey);
+  }, [needAll, getAllIndex, hits, dq, shownSet, todayKey, regionSet, guNow, sidoHit, placeGuNow, placeSido, places]);
+  // 0개일 때 '혹시 이 대회인가요?' 는 전체에서도 없을 때만 (필터 탓이면 위 안내가 대신한다)
   const suggestions = useMemo(
-    () => (shown === 0 && dq.trim() ? suggestRaces(searchIndex, dq, 3) : []),
-    [shown, dq, searchIndex],
+    () => (shown === 0 && dq.trim() && hidden.total === 0 ? suggestRaces(searchIndex, dq, 3) : []),
+    [shown, dq, searchIndex, hidden.total],
   );
+  // 검색창 아래 칩 (검색어 있으면 관련 검색어, 비면 많이 찾는 검색어)
+  const popular = usePopularSearches();
+  useEffect(() => {
+    if (!popular.length || remote === 'loading') return;
+    const run = () => popularInfo(searchIndex, popular);
+    const id = typeof requestIdleCallback === 'function' ? requestIdleCallback(run) : setTimeout(run, 800);
+    return () => (typeof cancelIdleCallback === 'function' ? cancelIdleCallback(id as number) : clearTimeout(id as ReturnType<typeof setTimeout>));
+  }, [popular, searchIndex, remote]);
+  const chips = useMemo(
+    () => (remote === 'loading' ? [] : relatedChips({ q: dq, index: searchIndex, races: upcomingRaces, results: hits ? [...hits] : [], popular, lang })),
+    [remote, dq, searchIndex, upcomingRaces, hits, popular, lang],
+  );
+  // 검색창 자동완성 (입력하는 동안 검색창 바로 밑) — 인기 검색어·대회 이름·관련 검색어
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [suggestAt, setSuggestAt] = useState(-1);
+  const typeahead = useMemo(
+    () => (!suggestOpen || remote === 'loading' ? [] : searchSuggestions({ q: dq, index: searchIndex, popular, chips, lang })),
+    [suggestOpen, remote, dq, searchIndex, popular, chips, lang],
+  );
+  useEffect(() => setSuggestAt(-1), [dq]);
   const activeFilters =
     types.length + status.length + (majorOnly ? 1 : 0) + (maxFlight < 24 ? 1 : 0) + disciplines.length + dists.length + (dated ? 1 : 0);
 
-  const reset = () => {
-    setQ('');
+  // 검색어는 두고 필터만 풀기 (필터 때문에 안 보이는 대회 안내의 버튼)
+  const resetFilters = () => {
+    setRegionSel({ q: '', pick: null, gu: null });
     setScope('all');
     setRegions([]);
     setPlaces([]);
+    setPlaceGu(null);
     setTypes([]);
     setStatus([]);
     setMajorOnly(false);
@@ -405,8 +516,15 @@ function Main() {
     setDists([]);
     setRange(NO_RANGE);
   };
+  const reset = () => {
+    setQ('');
+    resetFilters();
+  };
 
   const openRace = useCallback((r: Race) => setSelected(r), []);
+  const renderHiddenRow = (r: Race) => (
+    <RaceRow key={r.id} race={r} rating={ratingMap.get(r.id)} favorite={fav.has(r.id)} registered={reg.has(r.id)} onOpen={openRace} />
+  );
   // 내 정보 '저장한 대회' 에 넘기는 값 — 같은 fav·reg 상태를 써야 저장 해제가 목록·상세에도 바로 보인다 (lib/myRacesContext)
   const myRacesBridge = useMemo<MyRacesBridge>(
     () => ({
@@ -428,12 +546,13 @@ function Main() {
   const similarProps = { races: upcomingRaces, ratingMap, isFavorite: fav.has, isRegistered: reg.has, onOpenRace: openRace };
 
   // 검색어: 입력이 1.2초 멈추면 한 번 기록 (결과 0건이면 '찾는데 없는 대회'로 따로 센다)
-  const shownRef = useRef(0);
-  shownRef.current = shown;
+  // 결과 0개일 때 outside = 필터를 풀면 있는 대회 수 (0 이면 전체에서도 없음) → analytics 가 search_filtered_empty / search_empty 로 나눈다
+  const shownRef = useRef({ results: 0, outside: 0 });
+  shownRef.current = { results: shown, outside: emptyKind(shown, hidden.total) === 'filtered' ? hidden.total : 0 };
   useEffect(() => {
     const term = q.trim();
     if (term.length < 2) return;
-    const t = setTimeout(() => track('search', { search_term: term, results: shownRef.current }), 1200);
+    const t = setTimeout(() => track('search', { search_term: term, ...shownRef.current }), 1200);
     return () => clearTimeout(t);
   }, [q]);
 
@@ -444,9 +563,34 @@ function Main() {
   const jumpRef = useRef(false);
   const onSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
+    setSuggestOpen(false);
     searchRef.current?.blur();
     if (dq === q && remote !== 'loading') scrollToResults();
     else jumpRef.current = true;
+  };
+  // 자동완성에서 고르면 엔터와 같이: 검색어를 바꾸고 키보드를 닫은 뒤 결과로
+  const pickSuggest = (s: Suggestion) => {
+    setQ(s.term);
+    setSuggestOpen(false);
+    setSuggestAt(-1);
+    searchRef.current?.blur();
+    jumpRef.current = true;
+  };
+  const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    const n = typeahead.length;
+    if (e.key === 'Escape') {
+      if (suggestOpen) setSuggestOpen(false);
+      return;
+    }
+    if (!n) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setSuggestAt((i) => (e.key === 'ArrowDown' ? (i + 1 >= n ? -1 : i + 1) : i <= -1 ? n - 1 : i - 1));
+    } else if (e.key === 'Enter' && suggestAt >= 0 && suggestAt < n) {
+      e.preventDefault();
+      pickSuggest(typeahead[suggestAt]);
+    }
   };
   useEffect(() => {
     if (!jumpRef.current || dq !== q || remote === 'loading') return;
@@ -466,7 +610,7 @@ function Main() {
 
   // 묶음(접수 중·곧 시작…)마다 처음 GROUP_PAGE 개만, '더 보기' 한 번에 GROUP_MORE 개씩 더.
   // 다시 접는 건 필터·정렬 값이 바뀔 때만 — groups 는 저장·접수 표시에도 다시 만들어져서 거기에 걸면 ☆ 하나에 접혀 버린다
-  const foldKey = JSON.stringify([dq.trim(), scope, regions, places, types, status, majorOnly, maxFlight, sort, favOnly, regOnly, disciplines, dists, range.from, range.to]);
+  const foldKey = JSON.stringify([dq.trim(), scope, regions, places, types, status, majorOnly, maxFlight, sort, favOnly, regOnly, disciplines, dists, range.from, range.to, regionNow.pick, guNow, placeGuNow]);
   const [unfold, setUnfold] = useState<{ key: string; n: Record<string, number> }>({ key: foldKey, n: {} });
   // 키가 바뀌는 순간 비운다 (렌더 중 갱신). 비교만 하면 검색어를 지워 원래 키로 돌아올 때 예전 펼침이 되살아난다
   if (unfold.key !== foldKey) setUnfold({ key: foldKey, n: {} });
@@ -486,11 +630,6 @@ function Main() {
     [groups, opened, showAll],
   );
 
-  // 지도 숫자도 지금 상태 필터를 거친 대회로 센다 (범위는 MapSection 이 scope 로 거른다)
-  const mapRaces = useMemo(
-    () => (status.length ? upcomingRaces.filter((r) => matchesAnyStatus(r, info.get(r)!.status, status, today)) : upcomingRaces),
-    [upcomingRaces, info, status, today],
-  );
   // 지도·지역 칩으로 곳을 고르면 지금 보이는 범위도 고른 값으로 굳힌다. 안 그러면 기본 '국내' 지도에서 서울을 고른 뒤 검색할 때
   // 범위만 '전체'로 풀리고 서울 선택은 남아(탭은 전체인데 목록은 서울만), 검색 중 해외 나라를 고르고 검색어를 지우면 '국내'로 돌아가 0개가 된다
   const pinScope = useCallback(() => setPicks((p) => (p.scope ? p : { ...p, scope })), [scope]);
@@ -504,10 +643,12 @@ function Main() {
   const onMapPlaces = useCallback(
     (v: string[]) => {
       setPlaces(v);
+      setPlaceGu(null);
       pinScope();
     },
     [pinScope],
   );
+  const onPlaceGu = useCallback((gu: string | null) => setPlaceGu(gu && places[0] ? { place: places[0], gu } : null), [places]);
   // 지도는 넘기는 값이 바뀔 때만 다시 그린다 (검색 입력·☆·상세 열기로 path 수백 개를 다시 그리지 않게)
   const mapSection = useMemo(
     () => (
@@ -519,9 +660,12 @@ function Main() {
         places={places}
         onPlaces={onMapPlaces}
         onScope={setScope}
+        guChips={placeGuChips}
+        guPick={placeGuNow}
+        onGuPick={onPlaceGu}
       />
     ),
-    [scope, mapRaces, regions, places, setScope, onMapRegions, onMapPlaces],
+    [scope, mapRaces, regions, places, setScope, onMapRegions, onMapPlaces, placeGuChips, placeGuNow, onPlaceGu],
   );
 
   const openRequest = (from: string) => {
@@ -536,17 +680,111 @@ function Main() {
     history.pushState({ ...st, panelDepth: (st.panelDepth ?? 0) + 1 }, '', langPath(COMMUNITY_PATH, lang));
     setTalkOpen(true);
   };
+  const openRunners = (tab: RunnersTab) => {
+    setRunnersTab(tab);
+    if (runnersOpen) return;
+    // 러닝톡과 같이: 이 칸이 곧 러너 패널의 칸(panelDepth)
+    const st = (history.state ?? {}) as { panelDepth?: number };
+    history.pushState({ ...st, panelDepth: (st.panelDepth ?? 0) + 1 }, '', `${langPath(RUNNERS_PATH, lang)}?tab=${tab}`);
+    setRunnersOpen(true);
+  };
+  // 내 정보의 '내 완주 지도'·'공개 설정' 바로가기 (lib/runners 의 openRunners 가 보내는 이벤트)
+  const openRunnersRef = useRef(openRunners);
+  useEffect(() => {
+    openRunnersRef.current = openRunners;
+  });
+  useEffect(() => {
+    const on = (e: Event) => openRunnersRef.current((e as CustomEvent<RunnersTab>).detail);
+    window.addEventListener(RUNNERS_OPEN_EVENT, on);
+    return () => window.removeEventListener(RUNNERS_OPEN_EVENT, on);
+  }, []);
+  const openThanks = () => {
+    if (isApp() || thanksOpen) return;
+    // 러너와 같이: 이 칸이 곧 명예의 전당 패널의 칸(panelDepth)
+    const st = (history.state ?? {}) as { panelDepth?: number };
+    history.pushState({ ...st, panelDepth: (st.panelDepth ?? 0) + 1 }, '', langPath(THANKS_PATH, lang));
+    setThanksOpen(true);
+  };
+  const closeThanks = () => setThanksOpen(false);
+
+  // ── 사용법 안내 ──
+  /** 메뉴 '사용법': 저장 상태와 무관하게 처음부터 (닫으면 본 것으로 기록 — lib/guide) */
+  const openGuide = () => {
+    track('guide_open', { from: 'menu' });
+    setGuide({ mode: 'full', cards: cardsFor('full', { isApp: isApp() }), saves: true });
+  };
+  /** 메뉴 '후원': 안내 마지막 장과 같은 화면 (저장 상태를 바꾸지 않는다) */
+  const openDonate = () => {
+    if (isApp()) return;
+    track('donate_open', { from: 'menu' });
+    setGuide({ mode: 'donate', cards: ['donate'], saves: false });
+  };
+  const closeGuide = (how: 'done' | 'skip' | 'mute') => {
+    if (guide?.saves) {
+      writeGuideState(finishState(readGuideState(), how));
+      track('guide_close', { mode: guide.mode, how });
+    }
+    setGuide(null);
+  };
+  // 첫 방문·새 소식: 처음 들어온 주소로 정한다 (공유 링크·러너·명예의 전당 등으로 바로 온 경우엔 안 띄운다)
+  const firstPath = useRef(location.pathname);
+  const guideTried = useRef(false);
+  // 지금 다른 창이 떠 있나 — 떠 있으면 이번엔 안내를 띄우지 않고 다음 방문으로 미룬다(저장 안 바꿈)
+  const busyRef = useRef(false);
+  const busy = !!(selected || authMode || meOpen || talkOpen || runnersOpen || thanksOpen || showAdmin || showRequest || resume || guide);
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+  useEffect(() => {
+    if (remote === 'loading' || guideTried.current) return;
+    let state: GuideState | null = readGuideState();
+    // 개발 서버 미리보기: ?guide=full(처음 방문) · news(이번 안내는 본 기존 이용자) · reset(저장 지우기)
+    if (import.meta.env.DEV) {
+      const g = new URLSearchParams(location.search).get('guide');
+      if (g === 'reset') {
+        try {
+          localStorage.removeItem(GUIDE_KEY);
+        } catch {
+          /* 없음 */
+        }
+        state = null;
+      } else if (g === 'full') state = null;
+      else if (g === 'news') state = { v: GUIDE_VERSION, n: 0, mute: false };
+    }
+    const mode = guideModeFor(state, { isApp: isApp(), path: firstPath.current });
+    if (!mode) return;
+    const timer = setTimeout(() => {
+      // 목록이 뜬 뒤 잠깐 기다렸다가. 다른 창(대회 상세·로그인·설치 안내 등)이 떠 있으면 이번엔 건너뛴다
+      guideTried.current = true;
+      if (busyRef.current || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
+      track('guide_open', { from: 'auto', mode });
+      setGuide({ mode, cards: cardsFor(mode, { isApp: isApp(), seenNews: state?.n ?? 0 }), saves: true });
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [remote]);
   const nextLang = lang === 'ko' ? 'en' : 'ko';
   const switchLang = () => {
     track('lang', { value: nextLang });
     setLang(nextLang);
   };
+  const app = isApp();
   // 휴대폰(767px 이하) 메뉴 항목 — 머리말에 펼쳐 보이는 것과 같은 일을 한다
   const menuGroups: MenuItem[][] = [
     [
       { id: 'talk', label: COMMUNITY_NAV[lang], href: langPath(COMMUNITY_PATH, lang), onSelect: openTalk },
+      { id: 'runners', label: t('header.runners'), href: langPath(RUNNERS_PATH, lang), onSelect: () => openRunners('region') },
       { id: 'request', label: t('header.request'), onSelect: () => openRequest('header') },
       ...(profile?.is_admin ? [{ id: 'admin', label: t('header.admin'), onSelect: () => setShowAdmin(true) }] : []),
+    ],
+    // 사용법 · 후원 · 명예의 전당 (앱 안에서는 사용법만 — 후원 언급 금지)
+    [
+      { id: 'guide', label: t('guide.menu'), onSelect: openGuide },
+      ...(app
+        ? []
+        : [
+            { id: 'donate', label: t('guide.donateMenu'), onSelect: openDonate },
+            { id: 'thanks', label: thanksT(lang, 'thanks.menu'), href: langPath(THANKS_PATH, lang), onSelect: openThanks },
+          ]),
     ],
     [{ id: 'lang', label: t('lang.switch'), lang: nextLang, onSelect: switchLang }],
     auth.session
@@ -579,6 +817,19 @@ function Main() {
     });
   };
 
+  // 안내 카드의 '바로 가기' — 실제 화면으로 이어진다
+  const guideActions: GuideActions = {
+    focusSearch: () => {
+      document.getElementById(TOOLS_ID)?.scrollIntoView({ block: 'start' });
+      searchRef.current?.focus({ preventScroll: true });
+    },
+    openFilter: toFilters,
+    openSaved: () => document.getElementById('list')?.scrollIntoView({ block: 'start' }),
+    openMe: () => (auth.session ? setMeOpen(true) : openLogin('in')),
+    openRunners: (tab) => openRunners(tab),
+    openThanks,
+  };
+
   /** 현황판 숫자: 그것만 고른다 (그것만 골라져 있으면 풀기). 칩에서 더 얹으면 합쳐진다 */
   const pickStatus = (s: StatusFilter) => {
     const only = status.length === 1 && status[0] === s;
@@ -598,7 +849,7 @@ function Main() {
       </a>
 
       <header className="sticky top-0 z-30 border-b border-line bg-bg">
-        {/* 휴대폰(767px 이하): 로고 · 러닝톡 · 메뉴 버튼, 나머지는 메뉴 안. 768px 부터 펼쳐 보인다 (MobileMenu 의 NAV_INLINE_MIN) */}
+        {/* 휴대폰(767px 이하): 로고 · 러닝톡 · 언어 · 메뉴 버튼, 나머지는 메뉴 안. 768px 부터 펼쳐 보인다 (MobileMenu 의 NAV_INLINE_MIN) */}
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6">
           {/* 자리가 모자라도 로고는 줄지 않게 (예전엔 관리자 화면에서 워드마크가 찌그러졌다) */}
           <a href={langPath('/', lang)} className="flex h-11 shrink-0 items-center">
@@ -612,10 +863,24 @@ function Main() {
                 e.preventDefault();
                 openTalk();
               }}
-              // 360px 미만(확대 표시한 휴대폰 320px 등)은 로고 옆에 자리가 없어 숨긴다 — 넘치면 메뉴 버튼이 화면 밖으로 밀린다. 메뉴 안에는 늘 있다
-              className="inline-flex h-11 items-center rounded-ctl px-2.5 text-[15px] font-semibold whitespace-nowrap text-ink-2 transition-colors hover:bg-sunken hover:text-ink max-[360px]:hidden md:h-9 md:px-3"
+              // 로고(190px)·언어·메뉴 버튼 옆에 자리가 모자란 폭에서는 숨긴다 — 넘치면 메뉴 버튼이 화면 밖으로 밀린다. 메뉴 안에는 늘 있다.
+              // 다 들어가는 폭: 한국어 '러닝톡' 403px, 영어 'Run Talk' 425px (재어 본 값 + 여유 5px)
+              className={`inline-flex h-11 items-center rounded-ctl px-2.5 text-[15px] font-semibold whitespace-nowrap text-ink-2 transition-colors hover:bg-sunken hover:text-ink ${lang === 'en' ? 'max-[430px]:hidden' : 'max-[408px]:hidden'} md:h-9 md:px-3`}
             >
               {COMMUNITY_NAV[lang]}
+            </a>
+            <a
+              href={langPath(RUNNERS_PATH, lang)}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                e.preventDefault();
+                openRunners('region');
+              }}
+              onPointerEnter={(e) => e.pointerType === 'mouse' && prefetchRunnersPanel()}
+              onFocus={prefetchRunnersPanel}
+              className="hidden h-9 items-center rounded-ctl px-3 text-[15px] font-semibold whitespace-nowrap text-ink-2 transition-colors hover:bg-sunken hover:text-ink md:inline-flex"
+            >
+              {t('header.runners')}
             </a>
             <button
               onClick={() => openRequest('header')}
@@ -623,6 +888,33 @@ function Main() {
             >
               {t('header.request')}
             </button>
+            {/* 사용법 · 후원(앱 안에서는 없음). 머리말이 넘치지 않는 폭부터만 보인다 — 재어 본 값(guide-shots 의 header-admin):
+                사용법 = 한국어 768px(관리자 900px) · 영어 900px(관리자 1024px), 후원 = 1024px(영어 관리자 1280px).
+                명예의 전당은 머리말에 자리가 없어 후원 화면의 링크로. 휴대폰은 메뉴 안에 셋 다 */}
+            <button
+              onClick={openGuide}
+              className={`hidden h-9 items-center rounded-ctl px-3 text-[15px] font-semibold whitespace-nowrap text-ink-2 transition-colors hover:bg-sunken hover:text-ink ${
+                lang === 'en'
+                  ? profile?.is_admin
+                    ? 'lg:inline-flex'
+                    : 'min-[900px]:inline-flex'
+                  : profile?.is_admin
+                    ? 'min-[900px]:inline-flex'
+                    : 'md:inline-flex'
+              }`}
+            >
+              {t('guide.menu')}
+            </button>
+            {!app && (
+              <button
+                onClick={openDonate}
+                className={`hidden h-9 items-center rounded-ctl px-3 text-[15px] font-semibold whitespace-nowrap text-ink-2 transition-colors hover:bg-sunken hover:text-ink ${
+                  lang === 'en' && profile?.is_admin ? 'xl:inline-flex' : 'lg:inline-flex'
+                }`}
+              >
+                {t('guide.donateMenu')}
+              </button>
+            )}
             {profile?.is_admin && (
               <button
                 onClick={() => setShowAdmin(true)}
@@ -631,23 +923,26 @@ function Main() {
                 {t('header.admin')}
               </button>
             )}
-            {/* 언어 전환: 글자는 두 언어 모두 'EN / 한', 지금 언어 쪽만 진하게 */}
+            {/* 언어 전환: 글자는 두 언어 모두 'EN / 한', 지금 언어 쪽만 진하게.
+                휴대폰에서도 메뉴를 열지 않고 상단바에 늘 보인다 (터치 높이 44px·좁은 좌우 여백). 768px 부터는 예전 모양 그대로.
+                360px 미만(확대 표시한 320px 등)은 'EN / 한' 이 다 안 들어가 바꿀 언어 쪽만 보인다 (aria-label 이 뜻을 알린다).
+                320px 미만(접는 휴대폰 바깥 화면 280px 등)은 그것도 안 들어가 숨긴다 — 넘치면 메뉴 버튼이 화면 밖으로 밀리고 가로 스크롤이 생긴다. 메뉴 안에는 늘 있다 */}
             <button
               onClick={switchLang}
               aria-label={t('lang.switch')}
               lang={nextLang}
-              className="hidden h-9 items-center rounded-ctl px-3 text-[15px] font-semibold whitespace-nowrap text-ink-2 transition-colors hover:bg-sunken hover:text-ink md:inline-flex"
+              className="inline-flex h-11 items-center rounded-ctl px-2 text-[15px] font-semibold whitespace-nowrap text-ink-2 transition-colors hover:bg-sunken hover:text-ink max-[320px]:hidden md:h-9 md:px-3"
             >
               <span>
-                <span className={lang === 'en' ? 'text-ink' : undefined}>EN</span>
-                {' / '}
-                <span className={lang === 'ko' ? 'text-ink' : undefined}>한</span>
+                <span className={lang === 'en' ? 'text-ink max-[360px]:hidden' : undefined}>EN</span>
+                <span className="max-[360px]:hidden">{' / '}</span>
+                <span className={lang === 'ko' ? 'text-ink max-[360px]:hidden' : undefined}>한</span>
               </span>
             </button>
             <MyRacesProvider value={myRacesBridge}>
               <AuthBar onOpen={() => openLogin('in')} meOpen={meOpen} onMeOpenChange={setMeOpen} />
             </MyRacesProvider>
-            <MobileMenu groups={menuGroups} className="md:hidden" />
+            <MobileMenu groups={menuGroups} className="md:hidden" onOpen={prefetchRunnersPanel} />
           </nav>
         </div>
       </header>
@@ -721,6 +1016,7 @@ function Main() {
                     setScope(s);
                     setRegions([]);
                     setPlaces([]);
+                    setPlaceGu(null);
                     if (s !== scope) track('filter', { name: 'scope', value: s });
                   }}
                   className={`flex h-11 items-center justify-center gap-2 rounded-[4px] px-3 text-[15px] font-semibold whitespace-nowrap transition-colors sm:h-8 sm:justify-start ${
@@ -733,7 +1029,7 @@ function Main() {
               ))}
             </div>
 
-            <form role="search" onSubmit={onSearchSubmit} className="order-first w-full lg:order-none lg:w-auto lg:flex-1">
+            <form role="search" onSubmit={onSearchSubmit} className="relative order-first w-full lg:order-none lg:w-auto lg:flex-1">
               <label className="relative block">
                 <span className="sr-only">{t('search.label')}</span>
                 <MagnifyingGlass size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
@@ -742,11 +1038,24 @@ function Main() {
                   type="search"
                   enterKeyHint="search"
                   value={q}
-                  onChange={(e) => setQ(e.target.value)}
+                  onChange={(e) => {
+                    setQ(e.target.value);
+                    setSuggestOpen(true);
+                  }}
+                  onFocus={() => setSuggestOpen(true)}
+                  onBlur={() => setSuggestOpen(false)}
+                  onKeyDown={onSearchKey}
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={typeahead.length > 0}
+                  aria-controls={SUGGEST_ID}
+                  aria-activedescendant={suggestAt >= 0 && suggestAt < typeahead.length ? suggestOptionId(suggestAt) : undefined}
+                  autoComplete="off"
                   placeholder={t('search.placeholder')}
-                  className="h-11 w-full rounded-ctl border border-line bg-surface pr-3 pl-9 text-[16px] outline-none transition-colors placeholder:text-ink-3 focus:border-ink sm:h-10 sm:text-[15px]"
+                  className={`h-11 w-full rounded-ctl border border-line bg-surface pr-3 pl-9 text-[16px] outline-none transition-colors placeholder:text-ink-3 focus:border-ink sm:h-10 sm:text-[15px] ${typeahead.length ? 'rounded-b-none border-b-transparent shadow-[0_8px_24px_var(--shadow-strong)] focus:border-b-transparent' : ''}`}
                 />
               </label>
+              <SearchSuggest items={typeahead} q={dq} active={suggestAt} onHover={setSuggestAt} onPick={pickSuggest} />
             </form>
             {/* 휴대폰은 헤더 버튼이 숨겨져 있어 검색창 바로 밑에 (PC 는 바로 위 헤더 버튼이 같은 역할) */}
             <p className="order-first -mt-1 flex w-full items-center justify-end gap-2 text-[13px] text-ink-3 sm:hidden">
@@ -944,13 +1253,41 @@ function Main() {
         {/* 목록 */}
         {/* 휴대폰은 위에 붙는 것이 머리말(56px)뿐이라 그만큼만 띄운다 (sm 부터는 고정 도구 막대 높이까지) */}
         <section id="list" className="mx-auto max-w-6xl scroll-mt-14 pb-16 sm:scroll-mt-44 sm:px-6 lg:scroll-mt-32">
-          <ResultsAnnouncer query={dq.trim()} count={shown} suggestions={suggestions.length} loading={remote === 'loading'} />
+          <ResultsAnnouncer
+            query={dq.trim()}
+            count={shown}
+            suggestions={suggestions.length}
+            loading={remote === 'loading'}
+            hidden={hidden.upcoming.length}
+            fixed={outcome?.fixed?.query ?? null}
+          />
+          <RegionResults
+            hits={regionList}
+            pick={regionNow.pick}
+            onPick={(key) => setRegionSel({ q: dq.trim(), pick: key, gu: regionNow.gu })}
+            guChips={guChipList}
+            guPick={guNow}
+            onGuPick={(gu) => setRegionSel({ q: dq.trim(), pick: regionNow.pick, gu })}
+          />
+          <RelatedChips chips={chips} popular={!dq.trim()} onPick={setQ} />
+          {outcome?.fixed && remote !== 'loading' && (
+            <p className="px-4 pt-3 text-[15px] text-ink-2">
+              {t('search.fixedNotice', { q: outcome.fixed.query })}{' '}
+              <button type="button" onClick={() => setQ(outcome.fixed!.query)} className="-my-3 inline-flex min-h-11 items-center font-semibold whitespace-nowrap underline underline-offset-4 hover:text-ink">
+                {t('search.fixedUse', { q: outcome.fixed.query })}
+              </button>
+            </p>
+          )}
           {remote === 'loading' ? (
             <div className="space-y-px pt-8" aria-busy="true" aria-label={t('list.loading')}>
               {/* 실제 카드(104px 안팎)와 같은 높이 — 목록이 뜰 때 아래가 덜 움직인다 */}
               {Array.from({ length: 6 }, (_, i) => (
                 <div key={i} className="h-[104px] animate-pulse bg-surface" />
               ))}
+            </div>
+          ) : shown === 0 && dq.trim() && hidden.total > 0 ? (
+            <div id={RESULTS_EMPTY_ID} className="scroll-mt-14 sm:scroll-mt-44 lg:scroll-mt-32">
+              <SearchAssist variant="empty" query={dq.trim()} hidden={hidden} onClear={resetFilters} renderRow={renderHiddenRow} />
             </div>
           ) : shown === 0 ? (
             <div id={RESULTS_EMPTY_ID} className="scroll-mt-14 px-4 py-20 text-center sm:scroll-mt-44 lg:scroll-mt-32">
@@ -983,7 +1320,8 @@ function Main() {
               )}
             </div>
           ) : (
-            visible.map((g, i) => (
+            <>
+            {visible.map((g, i) => (
               <div key={g.key} className="pt-8">
                 <div className="flex items-baseline justify-between gap-3 px-4 pb-2">
                   <h2 className="flex items-baseline gap-2">
@@ -1015,7 +1353,10 @@ function Main() {
                   </div>
                 )}
               </div>
-            ))
+            ))}
+            {/* 결과가 몇 개 안 되면 필터 때문에 안 보이는 대회를 아래에 알린다 */}
+            {shown > 0 && hidden.total > 0 && <SearchAssist variant="few" query={dq.trim()} hidden={hidden} onClear={resetFilters} renderRow={renderHiddenRow} />}
+            </>
           )}
 
           {pastRaces.length > 0 && (
@@ -1188,6 +1529,22 @@ function Main() {
           {talkOpen && <CommunityPage races={data.races} onClose={closeTalk} onLogin={() => setAuthMode('in')} />}
         </Suspense>
       </Panel>
+
+      <Panel open={runnersOpen} onClose={closeRunners} label={t('header.runners')}>
+        <Suspense fallback={null}>
+          {runnersOpen && <RunnersPanel races={data.races} onClose={closeRunners} onLogin={() => setAuthMode('in')} initialTab={runnersTab} />}
+        </Suspense>
+      </Panel>
+
+      <Panel open={thanksOpen} onClose={closeThanks} label={thanksT(lang, 'thanks.title')}>
+        <Suspense fallback={null}>
+          {thanksOpen && (
+            <ThanksPanel onClose={closeThanks} donateSlot={<DonateCard showThanksLink={false} className="rounded-box border border-line p-4" />} />
+          )}
+        </Suspense>
+      </Panel>
+
+      {guide && <GuideTour cards={guide.cards} mode={guide.mode} onClose={closeGuide} actions={guideActions} loggedIn={!!auth.session} />}
 
       <Panel open={showRequest} onClose={() => setShowRequest(false)} label={t('header.request')}>
         <Suspense fallback={null}>
