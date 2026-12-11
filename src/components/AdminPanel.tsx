@@ -867,18 +867,29 @@ function Stats({ races }: { races: Race[] }) {
 
           {daily.length > 0 && (
             <section>
-              <h3 className="mb-2 text-[15px] font-bold">일별 방문</h3>
-              <div className="flex h-28 items-end gap-[3px]">
-                {daily.map((d) => (
-                  <div key={d.key} className="group relative flex-1" title={`${d.key} · ${d.n.toLocaleString()}회`}>
-                    <div className="rounded-t-[2px] bg-accent" style={{ height: `${Math.max(4, (d.n / maxDay) * 108)}px` }} />
+              <h3 className="mb-2 text-[15px] font-bold">
+                일별 방문 <span className="text-[13px] font-normal text-ink-3">(단위: 회)</span>
+              </h3>
+              <div className="flex gap-2">
+                {/* 세로축: 가장 많은 날과 0 */}
+                <div className="num flex h-28 shrink-0 flex-col justify-between text-right text-[12px] leading-none text-ink-3" aria-hidden>
+                  <span>{maxDay.toLocaleString()}회</span>
+                  <span>0회</span>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex h-28 items-end gap-[3px]">
+                    {daily.map((d) => (
+                      <div key={d.key} className="group relative flex-1" title={`${d.key} · ${d.n.toLocaleString()}회`}>
+                        <div className="rounded-t-[2px] bg-accent" style={{ height: `${Math.max(4, (d.n / maxDay) * 108)}px` }} />
+                      </div>
+                    ))}
                   </div>
-                ))}
+                  <p className="mt-1 flex justify-between text-[12px] text-ink-3">
+                    <span>{daily[0].key}</span>
+                    <span>{daily[daily.length - 1].key}</span>
+                  </p>
+                </div>
               </div>
-              <p className="mt-1 flex justify-between text-[12px] text-ink-3">
-                <span>{daily[0].key}</span>
-                <span>{daily[daily.length - 1].key}</span>
-              </p>
             </section>
           )}
 

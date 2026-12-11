@@ -216,10 +216,12 @@ function Trend({ days }: { days: GaDay[] }) {
           <span className="inline-flex items-center gap-1.5">
             {swatch(false, 'var(--ink)')}
             {t('ga.daily.users')}
+            {lang === 'ko' && ' (명)'}
           </span>
           <span className="inline-flex items-center gap-1.5">
             {swatch(true, 'var(--ink-3)')}
             {t('ga.daily.sessions')}
+            {lang === 'ko' && ' (회)'}
           </span>
         </p>
       </div>
