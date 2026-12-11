@@ -361,6 +361,13 @@ export async function adminListMembers(): Promise<Member[]> {
   return (data ?? []) as Member[];
 }
 
+export async function adminMemberCounts(): Promise<{ total: number; unconfirmed: number; new7d: number }> {
+  if (!supabase) throw new Error('Supabase가 연결되지 않았습니다.');
+  const { data, error } = await supabase.rpc('admin_member_counts');
+  if (error) throw new Error(error.message);
+  return data as { total: number; unconfirmed: number; new7d: number };
+}
+
 export async function adminConfirmMember(id: string) {
   if (!supabase) throw new Error('Supabase가 연결되지 않았습니다.');
   const { error } = await supabase.rpc('admin_confirm_member', { p_id: id });

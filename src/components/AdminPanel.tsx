@@ -3,7 +3,7 @@ import { CloseButton, Tabs, Button, Note, inputCls } from './ui';
 import type { Race, ExternalKind, Region, Course, EntryType, Confidence, Discipline } from '../lib/types';
 import { REGIONS, COURSES, ENTRY_LABEL, CONFIDENCE_LABEL, KIND_LABEL, DISCIPLINES, DISCIPLINE_LABEL } from '../lib/types';
 import {
-  adminUpsertRace, adminDeleteRace, adminAddExternalReview, adminListMembers, adminConfirmMember, adminStats,
+  adminUpsertRace, adminDeleteRace, adminAddExternalReview, adminListMembers, adminMemberCounts, adminConfirmMember, adminStats,
   loadRaceRequests, adminResolveRequest, adminSetSoldOut, soldOutReportRaceId, loadSoldOutDates, loadAllRaces,
   type Member, type StatRow, type RaceRequest,
 } from '../lib/data';
@@ -700,12 +700,17 @@ const dt = (s: string | null) =>
 /** 가입 확인 메일이 스팸함으로 가서 막힌 회원을 직접 인증 처리한다 */
 function Members() {
   const [rows, setRows] = useState<Member[] | null>(null);
+  const [counts, setCounts] = useState<{ total: number; unconfirmed: number; new7d: number } | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
 
+  // 목록은 최근 500명까지만 온다 → 회원 수는 따로 센다
   const load = () =>
-    adminListMembers()
-      .then(setRows)
+    Promise.all([adminListMembers(), adminMemberCounts()])
+      .then(([r, c]) => {
+        setRows(r);
+        setCounts(c);
+      })
       .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
   useEffect(() => {
     load();
@@ -714,12 +719,14 @@ function Members() {
   if (err) return <Note tone="error">{err}</Note>;
   if (!rows) return <p className="text-[15px] text-ink-3">불러오는 중</p>;
 
-  const pending = rows.filter((r) => !r.confirmed_at).length;
+  const total = counts?.total ?? rows.length;
+  const pending = counts?.unconfirmed ?? rows.filter((r) => !r.confirmed_at).length;
   return (
     <div className="space-y-4">
       <p className="text-[15px] leading-relaxed text-ink-2">
-        회원 <strong className="num text-[17px] text-ink">{rows.length}</strong>명, 메일 인증 전{' '}
-        <strong className="num text-[17px] text-ink">{pending}</strong>명. 인증 메일을 못 받았다고 연락 온 회원은 여기서 바로 인증해 줄 수 있습니다.
+        회원 <strong className="num text-[17px] text-ink">{total}</strong>명
+        {counts && <> (최근 7일 +{counts.new7d})</>}, 메일 인증 전 <strong className="num text-[17px] text-ink">{pending}</strong>명.
+        {total > rows.length && <> 아래 목록은 최근 가입 {rows.length}명.</>} 인증 메일을 못 받았다고 연락 온 회원은 여기서 바로 인증해 줄 수 있습니다.
       </p>
       <ul className="divide-y divide-line rounded-box border border-line bg-surface">
         {rows.map((m) => (

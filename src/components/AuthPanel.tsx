@@ -25,6 +25,7 @@ import { WithdrawForm } from './WithdrawForm';
 import { PolicyNotice } from './PolicyNotice';
 import MemberPanel from './MemberPanel';
 import SavedRaces from './SavedRaces';
+import UserNotices from './UserNotices';
 
 const MyPosts = lazy(() => import('../community/MyPosts'));
 
@@ -165,6 +166,7 @@ export function AuthBar({
           }}
         />
       </Panel>
+      <UserNotices userId={session.user.id} blocked={(policyNoticeDue && !noticeClosed) || editing || recovering} />
     </div>
   );
 }
