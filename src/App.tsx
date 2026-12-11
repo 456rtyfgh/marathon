@@ -1,5 +1,5 @@
 import './home.css';
-import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import SortMenu from './components/SortMenu';
 import InstallPrompt from './components/InstallPrompt';
 import { MagnifyingGlass, SlidersHorizontal, CaretDown, Check, X, BookmarkSimple, CheckSquare, Plus } from '@phosphor-icons/react';
@@ -39,6 +39,8 @@ import { usePopularSearches } from './lib/popularSearches';
 import { emptyKind, FEW_RESULTS, hiddenRaces, type Hidden } from './lib/outsideFilter';
 import SearchAssist from './components/SearchAssist';
 import RelatedChips from './components/RelatedChips';
+import SearchSuggest, { SUGGEST_ID, suggestOptionId } from './components/SearchSuggest';
+import { searchSuggestions, type Suggestion } from './lib/searchSuggest';
 import RegionResults from './components/RegionResults';
 import { scrollToResults, RESULTS_EMPTY_ID } from './lib/scrollToResults';
 import { ResultsAnnouncer } from './components/ResultsAnnouncer';
@@ -486,6 +488,14 @@ function Main() {
     () => (remote === 'loading' ? [] : relatedChips({ q: dq, index: searchIndex, races: upcomingRaces, results: hits ? [...hits] : [], popular, lang })),
     [remote, dq, searchIndex, upcomingRaces, hits, popular, lang],
   );
+  // 검색창 자동완성 (입력하는 동안 검색창 바로 밑) — 인기 검색어·대회 이름·관련 검색어
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [suggestAt, setSuggestAt] = useState(-1);
+  const typeahead = useMemo(
+    () => (!suggestOpen || remote === 'loading' ? [] : searchSuggestions({ q: dq, index: searchIndex, popular, chips, lang })),
+    [suggestOpen, remote, dq, searchIndex, popular, chips, lang],
+  );
+  useEffect(() => setSuggestAt(-1), [dq]);
   const activeFilters =
     types.length + status.length + (majorOnly ? 1 : 0) + (maxFlight < 24 ? 1 : 0) + disciplines.length + dists.length + (dated ? 1 : 0);
 
@@ -553,9 +563,34 @@ function Main() {
   const jumpRef = useRef(false);
   const onSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
+    setSuggestOpen(false);
     searchRef.current?.blur();
     if (dq === q && remote !== 'loading') scrollToResults();
     else jumpRef.current = true;
+  };
+  // 자동완성에서 고르면 엔터와 같이: 검색어를 바꾸고 키보드를 닫은 뒤 결과로
+  const pickSuggest = (s: Suggestion) => {
+    setQ(s.term);
+    setSuggestOpen(false);
+    setSuggestAt(-1);
+    searchRef.current?.blur();
+    jumpRef.current = true;
+  };
+  const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    const n = typeahead.length;
+    if (e.key === 'Escape') {
+      if (suggestOpen) setSuggestOpen(false);
+      return;
+    }
+    if (!n) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setSuggestAt((i) => (e.key === 'ArrowDown' ? (i + 1 >= n ? -1 : i + 1) : i <= -1 ? n - 1 : i - 1));
+    } else if (e.key === 'Enter' && suggestAt >= 0 && suggestAt < n) {
+      e.preventDefault();
+      pickSuggest(typeahead[suggestAt]);
+    }
   };
   useEffect(() => {
     if (!jumpRef.current || dq !== q || remote === 'loading') return;
@@ -994,7 +1029,7 @@ function Main() {
               ))}
             </div>
 
-            <form role="search" onSubmit={onSearchSubmit} className="order-first w-full lg:order-none lg:w-auto lg:flex-1">
+            <form role="search" onSubmit={onSearchSubmit} className="relative order-first w-full lg:order-none lg:w-auto lg:flex-1">
               <label className="relative block">
                 <span className="sr-only">{t('search.label')}</span>
                 <MagnifyingGlass size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
@@ -1003,11 +1038,24 @@ function Main() {
                   type="search"
                   enterKeyHint="search"
                   value={q}
-                  onChange={(e) => setQ(e.target.value)}
+                  onChange={(e) => {
+                    setQ(e.target.value);
+                    setSuggestOpen(true);
+                  }}
+                  onFocus={() => q.trim() && setSuggestOpen(true)}
+                  onBlur={() => setSuggestOpen(false)}
+                  onKeyDown={onSearchKey}
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={typeahead.length > 0}
+                  aria-controls={SUGGEST_ID}
+                  aria-activedescendant={suggestAt >= 0 && suggestAt < typeahead.length ? suggestOptionId(suggestAt) : undefined}
+                  autoComplete="off"
                   placeholder={t('search.placeholder')}
                   className="h-11 w-full rounded-ctl border border-line bg-surface pr-3 pl-9 text-[16px] outline-none transition-colors placeholder:text-ink-3 focus:border-ink sm:h-10 sm:text-[15px]"
                 />
               </label>
+              <SearchSuggest items={typeahead} q={dq} active={suggestAt} onHover={setSuggestAt} onPick={pickSuggest} />
             </form>
             {/* 휴대폰은 헤더 버튼이 숨겨져 있어 검색창 바로 밑에 (PC 는 바로 위 헤더 버튼이 같은 역할) */}
             <p className="order-first -mt-1 flex w-full items-center justify-end gap-2 text-[13px] text-ink-3 sm:hidden">
