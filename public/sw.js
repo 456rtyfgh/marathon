@@ -1,11 +1,105 @@
 /*
- * 마라톤 캘린더 서비스 워커 — 휴대폰 알림(웹 푸시)만 한다.
- * - fetch 이벤트를 듣지 않는다 = 캐시·오프라인 없음, 사이트 요청은 지금과 똑같이 네트워크로 간다.
- * - 보내는 쪽: worker/alerts/push.ts. 내용(JSON): { title, body, url, tag? }
- *   url 은 우리 사이트 안 주소만 연다 (다른 주소면 첫 화면).
+ * 마라톤 캘린더 서비스 워커 — 휴대폰 알림(웹 푸시) + 다시 올 때 빨리 띄우기(캐시).
+ * - 첫 화면(/ , /en/): 저장해 둔 화면을 바로 내보내고(0.05초급), 뒤에서 새 화면을 받아 바꿔 둔다.
+ *   새 화면이 달라졌으면 열린 창에 'm82-updated' 를 알려, 막 연 창이면 새 화면으로 다시 그린다(src/lib/swCache.ts).
+ * - 해시가 붙은 빌드 파일(/assets/*)과 목록 파일(/d/<해시>.json)은 주소마다 내용이 안 바뀌므로 저장해 두고 그대로 쓴다.
+ * - 그 밖의 요청(대회 페이지·API·로그인·관리자·데이터 수정)은 건드리지 않는다 = 지금과 똑같이 네트워크로.
+ * - 알림 보내는 쪽: worker/alerts/push.ts. 내용(JSON): { title, body, url, tag? }. url 은 우리 사이트 안 주소만 연다.
  */
+const SHELL = 'm82-shell-v1';
+const STATIC = 'm82-static-v1';
+const KEEP = [SHELL, STATIC];
+const SHELL_PATHS = ['/', '/en/'];
+const STATIC_MAX = 400;
+
+const isStatic = (url) => url.pathname.startsWith('/assets/') || /^\/d\/[0-9a-z-]+\.json$/.test(url.pathname);
+
+/** 첫 화면을 네트워크에서 받아 저장. 저장된 것과 내용이 다르면 true */
+async function refreshShell(path) {
+  const res = await fetch(path, { cache: 'no-cache', credentials: 'same-origin' });
+  if (!res.ok || !(res.headers.get('Content-Type') || '').includes('text/html')) return { res, changed: false };
+  const cache = await caches.open(SHELL);
+  const old = await cache.match(path);
+  const [a, b] = [await res.clone().text(), old ? await old.text() : null];
+  await cache.put(path, res.clone());
+  return { res, changed: b !== null && a !== b };
+}
+
+async function trimStatic() {
+  const cache = await caches.open(STATIC);
+  const keys = await cache.keys();
+  // 오래 넣은 것부터 지운다 (keys 는 넣은 순서)
+  for (const k of keys.slice(0, Math.max(0, keys.length - STATIC_MAX))) await cache.delete(k);
+}
+
 self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener('activate', (event) =>
+  event.waitUntil(
+    (async () => {
+      for (const k of await caches.keys()) if (k.startsWith('m82-') && !KEEP.includes(k)) await caches.delete(k);
+      await self.clients.claim();
+    })(),
+  ),
+);
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  let url;
+  try {
+    url = new URL(req.url);
+  } catch {
+    return;
+  }
+  if (url.origin !== self.location.origin) return;
+
+  // 첫 화면: 저장본 먼저, 뒤에서 새로 받기
+  if (req.mode === 'navigate' && SHELL_PATHS.includes(url.pathname)) {
+    const path = url.pathname;
+    event.respondWith(
+      (async () => {
+        const cached = await caches.match(path, { cacheName: SHELL });
+        if (!cached) {
+          try {
+            return (await refreshShell(path)).res;
+          } catch {
+            return fetch(req);
+          }
+        }
+        event.waitUntil(
+          (async () => {
+            try {
+              const { changed } = await refreshShell(path);
+              if (!changed) return;
+              const wins = await self.clients.matchAll({ type: 'window' });
+              for (const w of wins) w.postMessage({ type: 'm82-updated', path });
+            } catch {
+              /* 네트워크 실패 — 저장본 그대로 */
+            }
+          })(),
+        );
+        return cached;
+      })(),
+    );
+    return;
+  }
+
+  // 해시 붙은 파일: 저장본이 있으면 그대로, 없으면 받아서 저장
+  if (isStatic(url)) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(STATIC);
+        const hit = await cache.match(req);
+        if (hit) return hit;
+        const res = await fetch(req);
+        if (res.ok && res.type === 'basic') {
+          event.waitUntil(cache.put(req, res.clone()).then(trimStatic).catch(() => {}));
+        }
+        return res;
+      })(),
+    );
+  }
+});
 
 self.addEventListener('push', (event) => {
   let data = {};
