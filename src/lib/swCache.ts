@@ -11,6 +11,8 @@ import { isNative } from './platform';
 const SHELL = 'm82-shell-v1';
 const FRESH_MS = 6000;
 const RELOAD_KEY = 'm82-sw-reload';
+/** 새 화면으로 다시 그린 시각 — 한 번 다시 그렸으면 1분 안에는 또 다시 그리지 않는다 (무한 새로 고침 방지) */
+const UPDATED_KEY = 'm82-sw-updated-at';
 
 export function initSwCache() {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
@@ -27,6 +29,13 @@ export function initSwCache() {
     if (d?.type !== 'm82-updated') return;
     if (d.path && d.path !== location.pathname) return;
     if (touched || performance.now() > FRESH_MS) return;
+    try {
+      const last = Number(sessionStorage.getItem(UPDATED_KEY) || 0);
+      if (Date.now() - last < 60_000) return;
+      sessionStorage.setItem(UPDATED_KEY, String(Date.now()));
+    } catch {
+      return; // 기록을 못 남기면 다시 그리지 않는다 (반복될 수 있으니)
+    }
     location.reload();
   });
 

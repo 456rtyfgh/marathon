@@ -14,7 +14,14 @@ const STATIC_MAX = 400;
 
 const isStatic = (url) => url.pathname.startsWith('/assets/') || /^\/d\/[0-9a-z-]+\.json$/.test(url.pathname);
 
-/** 첫 화면을 네트워크에서 받아 저장. 저장된 것과 내용이 다르면 true */
+/**
+ * 빌드 지문: 화면이 부르는 빌드 파일(/assets/…)·목록 파일(/d/…) 주소들. 배포가 바뀔 때만 달라진다.
+ * HTML 글자 전체를 비교하면 안 된다 — Cloudflare 가 요청마다 다른 값(봇 검사 스크립트의 ray id)을 넣어
+ * 매번 '바뀜'이 되고, 화면이 계속 다시 그려지며 깜빡였다(2026-12-14).
+ */
+const fingerprint = (html) => (html.match(/\/(?:assets|d)\/[\w.-]+/g) || []).sort().join('|');
+
+/** 첫 화면을 네트워크에서 받아 저장. 저장된 것과 빌드가 다르면 changed */
 async function refreshShell(path) {
   const res = await fetch(path, { cache: 'no-cache', credentials: 'same-origin' });
   if (!res.ok || !(res.headers.get('Content-Type') || '').includes('text/html')) return { res, changed: false };
@@ -22,7 +29,7 @@ async function refreshShell(path) {
   const old = await cache.match(path);
   const [a, b] = [await res.clone().text(), old ? await old.text() : null];
   await cache.put(path, res.clone());
-  return { res, changed: b !== null && a !== b };
+  return { res, changed: b !== null && fingerprint(a) !== fingerprint(b) };
 }
 
 async function trimStatic() {
