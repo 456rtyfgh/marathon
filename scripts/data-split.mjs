@@ -43,11 +43,15 @@ export const LIST_FIELDS = [
   'elevation_gain',
   'sold_out_on',
   'subregion',
-  // 기념품 글은 검색(색인)이 쓴다. 출처·확인일은 상세에서만
+  // 기념품 글은 검색(색인)이 쓴다. 출처·확인일은 상세에서만.
+  // 목록 '파일'에는 넣지 않고 따로 기념품 파일(/d/v-<hash>.json)로 낸다 — 목록 파일의 30% 라 첫 화면이 그만큼 늦게 떴다 (2026-12-14).
+  // 메모리의 list(검사 스크립트용)에는 그대로 둔다. 앱은 목록을 그린 뒤 기념품 파일을 받아 합친다(src/lib/data.ts loadSouvenirs).
   'souvenir_status',
   'souvenir_ko',
   'souvenir_en',
 ];
+/** 목록 파일에서 빼서 기념품 파일로 보내는 필드 */
+export const SOUVENIR_FIELDS = ['souvenir_status', 'souvenir_ko', 'souvenir_en'];
 /** 목록 파일에서 빠지는 대회 필드 (대회를 열 때 /r/<id>.json 으로 받는다). notes_ko 는 취소 태그만 남는다 */
 export const DETAIL_FIELDS = ['official_url', 'source_url', 'notes_ko', 'notes_en', 'course', 'last_verified'];
 
@@ -132,9 +136,30 @@ export function buildParts(snap) {
 export function splitData(snap) {
   const list = { _notice: DATA_NOTICE, generated_at: snap.generated_at, races: snap.races.map(listRace) };
   const full = { _notice: DATA_NOTICE, ...snap };
-  const listJson = JSON.stringify(list);
+  // 목록 파일: 기념품 필드를 뺀 것. 기념품 파일: { id: [status, ko, en] } (값이 있는 대회만)
+  const liteRaces = list.races.map((r) => {
+    const o = { ...r };
+    for (const k of SOUVENIR_FIELDS) delete o[k];
+    return o;
+  });
+  const souv = {};
+  for (const r of list.races) {
+    if (!r.souvenir_status && !r.souvenir_ko && !r.souvenir_en) continue;
+    souv[r.id] = [r.souvenir_status ?? null, r.souvenir_ko ?? null, r.souvenir_en ?? null];
+  }
+  const listJson = JSON.stringify({ ...list, races: liteRaces });
+  const souvJson = JSON.stringify({ _notice: DATA_NOTICE, souvenirs: souv });
   const fullJson = JSON.stringify(full);
-  return { list, full, listJson, fullJson, listPath: `/d/${hash16(listJson)}.json`, fullPath: `/d/f-${hash16(fullJson)}.json` };
+  return {
+    list,
+    full,
+    listJson,
+    souvJson,
+    fullJson,
+    listPath: `/d/${hash16(listJson)}.json`,
+    souvPath: `/d/v-${hash16(souvJson)}.json`,
+    fullPath: `/d/f-${hash16(fullJson)}.json`,
+  };
 }
 
 export function readSplit() {
@@ -148,6 +173,7 @@ export function writeSplit(distDir) {
   mkdirSync(dir, { recursive: true });
   for (const f of readdirSync(dir)) rmSync(join(dir, f), { recursive: true });
   writeFileSync(join(distDir, s.listPath), s.listJson);
+  writeFileSync(join(distDir, s.souvPath), s.souvJson);
   writeFileSync(join(distDir, s.fullPath), s.fullJson);
   // 워커용 작은 조각들 (위 머리말). 원본 스냅샷을 그대로 나눈다 — s.full 에서 _notice 만 뺀 것과 같다
   const base = partsBase(s.fullPath);
@@ -155,5 +181,5 @@ export function writeSplit(distDir) {
   const parts = buildParts(s.full);
   for (const [name, body] of Object.entries(parts)) writeFileSync(join(distDir, base, name), body);
   rmSync(join(distDir, 'data.json'), { force: true });
-  return { listPath: s.listPath, fullPath: s.fullPath, partsBase: base, shards: SHARDS, partFiles: Object.keys(parts).length };
+  return { listPath: s.listPath, souvPath: s.souvPath, fullPath: s.fullPath, partsBase: base, shards: SHARDS, partFiles: Object.keys(parts).length };
 }

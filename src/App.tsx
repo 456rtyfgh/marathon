@@ -5,7 +5,7 @@ import InstallPrompt from './components/InstallPrompt';
 import { MagnifyingGlass, SlidersHorizontal, CaretDown, Check, X, BookmarkSimple, CheckSquare, Plus } from '@phosphor-icons/react';
 import type { Race, EntryType, Region, Discipline } from './lib/types';
 import { DISCIPLINES } from './lib/types';
-import { loadDataset, emptyDataset, type Dataset } from './lib/data';
+import { loadDataset, loadSouvenirs, emptyDataset, type Dataset } from './lib/data';
 import {
   entryStatus,
   entrySortKey,
@@ -105,6 +105,9 @@ const STATUS_GROUP: Record<EntryStatus, Key> = {
   cancelled: 'group.cancelled',
 };
 
+/** 검색 색인을 만들기 전(첫 화면) 쓰는 빈 색인 */
+const NO_INDEX: SearchDoc[] = [];
+
 export default function App() {
   return (
     <AuthProvider>
@@ -187,7 +190,7 @@ function Main() {
   const [guide, setGuide] = useState<{ mode: 'full' | 'news' | 'donate'; cards: GuideCardId[]; saves: boolean } | null>(null);
 
   const reload = (live = false) =>
-    loadDataset({ live }).then((d) => {
+    loadDataset({ live, onRatings: (ratings) => setData((prev) => (prev.source === 'static' ? { ...prev, ratings } : prev)) }).then((d) => {
       setData(d);
       setRemote(d.source === 'none' ? 'fallback' : 'ok');
     });
@@ -302,7 +305,30 @@ function Main() {
     [data, today],
   );
   // 검색 색인 (정규화·자모를 대회마다 한 번만) — 검색은 지금처럼 다가오는 대회만
-  const searchIndex = useMemo(() => buildIndex(upcomingRaces, lang), [upcomingRaces, lang]);
+  // 검색 색인은 무겁다(휴대폰에서 수백 ms) — 목록을 먼저 그리고, 한가할 때(또는 검색어가 생기면 바로) 만든다
+  const [indexOn, setIndexOn] = useState(false);
+  useEffect(() => {
+    if (remote === 'loading' || indexOn) return;
+    const on = () => setIndexOn(true);
+    const id = typeof requestIdleCallback === 'function' ? requestIdleCallback(on, { timeout: 1500 }) : setTimeout(on, 300);
+    return () => (typeof cancelIdleCallback === 'function' ? cancelIdleCallback(id as number) : clearTimeout(id as ReturnType<typeof setTimeout>));
+  }, [remote, indexOn]);
+  const wantIndex = indexOn || !!q.trim();
+  // 기념품 글은 목록 뒤에 따로 받아 대회에 채운다 (검색만 쓴다) — 채우면 색인을 다시 만든다
+  const [souvVer, setSouvVer] = useState(0);
+  useEffect(() => {
+    if (data.source !== 'static') return;
+    let alive = true;
+    loadSouvenirs(data.races).then((n) => alive && n > 0 && setSouvVer((v) => v + 1));
+    return () => {
+      alive = false;
+    };
+  }, [data.races, data.source]);
+  const searchIndex = useMemo(
+    () => (wantIndex ? buildIndex(upcomingRaces, lang) : NO_INDEX),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- souvVer: 대회 객체 안의 기념품 글이 채워졌다는 신호
+    [wantIndex, upcomingRaces, lang, souvVer],
+  );
   const pastRaces = useMemo(
     () =>
       data

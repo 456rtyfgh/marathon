@@ -12,7 +12,7 @@ import { writeSplit } from './data-split.mjs';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
 const split = writeSplit(dist);
-const { listPath, fullPath } = split;
+const { listPath, souvPath, fullPath } = split;
 
 /**
  * 엣지 캐시 키(worker/edgeCache.ts)에 넣는 빌드 ID. 빌드할 때마다 반드시 바뀐다:
@@ -66,6 +66,7 @@ await build({
   define: {
     __BUILD_ID__: JSON.stringify(buildId),
     __LIST_PATH__: JSON.stringify(listPath),
+    __SOUV_PATH__: JSON.stringify(souvPath),
     __FULL_PATH__: JSON.stringify(fullPath),
     __SUPABASE_URL__: JSON.stringify(sbUrl),
     __SUPABASE_ANON_KEY__: JSON.stringify(sbKey),

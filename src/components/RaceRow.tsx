@@ -1,3 +1,4 @@
+import { prefetchRaceDetail } from '../lib/data';
 import { Fragment, memo, type ReactNode } from 'react';
 import { CaretRight, Star, BookmarkSimple, Eye, CalendarCheck, Check } from '@phosphor-icons/react';
 import type { Race, RaceRating } from '../lib/types';
@@ -90,6 +91,7 @@ function RaceRow({
     <li style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 104px' }}>
       <button
         onClick={() => onOpen(race)}
+        onPointerDown={() => prefetchRaceDetail(race.id)}
         // 휴대폰 칸 사이 12px: 오른쪽 칸 글자를 13px 로 키운 만큼 대회명 칸이 좁아지지 않게 (sm 부터는 그대로 24px)
         className="group grid w-full grid-cols-[4rem_1fr_auto] items-center gap-x-3 gap-y-2 px-4 py-4 text-left transition-colors hover:bg-surface sm:grid-cols-[5rem_1fr_auto_7.5rem_1.25rem] sm:gap-x-6"
       >

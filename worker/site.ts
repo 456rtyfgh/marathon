@@ -34,8 +34,11 @@ import { raceSummaryEn, raceSummaryKo } from './raceSummary.ts';
 
 // 목록·전체 파일 주소 (scripts/pages.mjs 가 esbuild define 으로 넣는다 — scripts/data-split.mjs)
 declare const __LIST_PATH__: string;
+declare const __SOUV_PATH__: string;
 declare const __FULL_PATH__: string;
 const LIST_PATH = typeof __LIST_PATH__ === 'string' ? __LIST_PATH__ : '';
+// 기념품 파일 (목록 파일에서 뺀 기념품 글, scripts/data-split.mjs) — 목록 파일과 같은 규칙으로 내준다
+const SOUV_PATH = typeof __SOUV_PATH__ === 'string' ? __SOUV_PATH__ : '';
 const FULL_PATH = typeof __FULL_PATH__ === 'string' ? __FULL_PATH__ : '';
 
 // 사이트 전체 CSP (public/_headers 의 값과 같게 유지)
@@ -673,9 +676,10 @@ export async function siteFetch(req: Request, env: SiteEnv, ctx?: WaitCtx): Prom
   if (url.pathname === '/data.json') return notFound();
   if (url.pathname === '/unsubscribe') return unsubscribeRoute(req, env);
   if (url.pathname.startsWith('/d/')) {
-    if (!LIST_PATH || url.pathname !== LIST_PATH) return notFound();
+    const want = url.pathname === LIST_PATH ? LIST_PATH : url.pathname === SOUV_PATH ? SOUV_PATH : '';
+    if (!want) return notFound();
     if (!sameSite(req)) return blocked();
-    const r = await env.ASSETS.fetch(new URL(LIST_PATH, req.url).toString());
+    const r = await env.ASSETS.fetch(new URL(want, req.url).toString());
     if (!r.ok) return notFound();
     // 정적 파일 응답 헤더(public/_headers 의 공개 캐시 규칙 등)가 섞이지 않게 새로 만든다
     return json(r.body);
