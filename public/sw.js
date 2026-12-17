@@ -61,7 +61,9 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   // 첫 화면: 저장본 먼저, 뒤에서 새로 받기
-  if (req.mode === 'navigate' && SHELL_PATHS.includes(url.pathname)) {
+  // 로그인 공급자·메일 링크에서 돌아오는 주소(?code= …)는 저장본을 쓰지 않고 네트워크로 — 로그인 교환을 그대로
+  const authReturn = ['code', 'error', 'error_description', 'sb_flow_id'].some((k) => url.searchParams.has(k));
+  if (req.mode === 'navigate' && SHELL_PATHS.includes(url.pathname) && !authReturn) {
     const path = url.pathname;
     event.respondWith(
       (async () => {

@@ -7,6 +7,15 @@
  *   첫 화면 저장본을 지우고 한 번만 새로 고친다.
  */
 import { isNative } from './platform';
+import { supabase, authInFlight } from './supabase';
+
+/** 로그인 공급자·메일 링크에서 막 돌아온 주소 (?code=, ?error=, #access_token= …) */
+const inAuthReturn = () => {
+  const q = new URLSearchParams(location.search);
+  return ['code', 'error', 'error_description', 'sb_flow_id'].some((k) => q.has(k)) || /access_token=|error=/.test(location.hash);
+};
+/** 로그인 서버(/auth/v1/…)에 보낸 요청이 아직 안 끝났으면 true */
+const authBusy = () => authInFlight() > 0;
 
 const SHELL = 'm82-shell-v1';
 const FRESH_MS = 6000;
@@ -29,6 +38,24 @@ export function initSwCache() {
     if (d?.type !== 'm82-updated') return;
     if (d.path && d.path !== location.pathname) return;
     if (touched || performance.now() > FRESH_MS) return;
+    // 로그인 돌아오는 길(?code= 등)이면 다시 그리지 않는다 — 교환 중에 새로 고치면 로그인이 끊긴다
+    if (inAuthReturn()) return;
+    void reloadWhenAuthIdle();
+  });
+
+  /**
+   * 로그인 확인·토큰 갱신(/token)이 끝난 뒤에만 새로 고친다.
+   * 갱신 요청 중에 새로 고치면 서버는 토큰을 바꿨는데 브라우저는 새 토큰을 못 받아 로그인이 풀릴 수 있었다
+   * (2026-12-16~17 로그: 'context canceled' 로 끊긴 갱신 7건).
+   */
+  async function reloadWhenAuthIdle() {
+    try {
+      // getSession 은 시작 때의 세션 확인·만료 토큰 갱신·?code 교환이 끝날 때까지 기다린다
+      await Promise.race([supabase?.auth.getSession(), new Promise((r) => setTimeout(r, 4000))]);
+    } catch {
+      /* 확인 실패여도 아래 조건만 보고 판단 */
+    }
+    if (touched || inAuthReturn() || authBusy()) return;
     try {
       const last = Number(sessionStorage.getItem(UPDATED_KEY) || 0);
       if (Date.now() - last < 60_000) return;
@@ -37,7 +64,7 @@ export function initSwCache() {
       return; // 기록을 못 남기면 다시 그리지 않는다 (반복될 수 있으니)
     }
     location.reload();
-  });
+  }
 
   window.addEventListener('vite:preloadError', (e) => {
     try {
