@@ -26,6 +26,7 @@ import {
   safeUrl,
   isCancelled,
   noteText,
+  souvenirInfo,
   isEntryConfirmed,
   expectedEntryText,
   monthDay,
@@ -84,6 +85,8 @@ interface RaceDetailProps {
   onOpenRace?: (race: Race) => void;
   /** 관리자 '수정' 탭에서 저장한 뒤 (DB 에서 다시 읽은 값) */
   onRaceSaved?: (r: Race) => void;
+  /** 상세를 아직 받는 중 — 목록 값만 있다 (공식 링크는 잠깐 누를 수 없게, 코스·확인일은 '…') */
+  pending?: boolean;
 }
 
 /**
@@ -111,6 +114,8 @@ export default function RaceDetail(props: RaceDetailProps) {
 
   // 관리자 '수정' 저장 뒤엔 race 가 DB 에서 다시 읽은 전체 값이 된다 → 그 값을 쓰되 패키지·경비는 처음 받은 상세 그대로
   if (hasDetail && !detail) return <RaceDetailView {...props} />;
+  // 상세(공식 링크·메모·코스·패키지)를 받는 동안에도 목록에 있는 값(날짜·접수·참가비·거리)으로 바로 그린다
+  if (!detail && !failed) return <RaceDetailView {...props} agencies={[]} packages={[]} costs={[]} pending />;
   if (!detail)
     return (
       <div className="relative h-full overflow-y-auto">
@@ -156,8 +161,13 @@ function RaceDetailView({
   isRegistered,
   onOpenRace,
   onRaceSaved,
+  pending = false,
 }: RaceDetailProps) {
   const { lang, t } = useLang();
+  // 받는 중에는 공식 링크를 누를 수 없게 (주소가 아직 없다) — 모양·자리는 그대로
+  const officialBusy = pending
+    ? { 'aria-disabled': true as const, tabIndex: -1, onClickCapture: (e: { preventDefault(): void; stopPropagation(): void }) => (e.preventDefault(), e.stopPropagation()), style: { opacity: 0.5, cursor: 'progress' } }
+    : {};
   const { session, profile } = useAuth();
   const [tab, setTab] = useState<Tab>('overview');
   const [copied, setCopied] = useState(false);
@@ -234,6 +244,7 @@ function RaceDetailView({
   const evMeta = isRunEvent(race) ? runEventMeta(race) : undefined;
   const evKinds = evMeta ? kindsText(evMeta.kinds, lang) : '';
   const note = evMeta !== undefined && lang === 'ko' ? stripRunEventHead(noteText(race, lang)) : noteText(race, lang);
+  const souvenir = souvenirInfo(race, lang);
   const entryLabel = ENTRY_TEXT[lang][race.entry_type];
   const isAdmin = !!profile?.is_admin;
   const view: Tab = (cancelled && tab === 'alert') || (!isAdmin && tab === 'edit') ? 'overview' : tab;
@@ -367,6 +378,7 @@ function RaceDetailView({
               {t('detail.cancelledPre')}{' '}
               <a
                 href={safeUrl(race.official_url)}
+                {...officialBusy}
                 onClick={() => track('official_click', { race_id: race.id, search: isSearchLink(race.official_url), cancelled: true })}
                 target="_blank"
                 rel="noreferrer"
@@ -554,6 +566,30 @@ function RaceDetailView({
                 num
               />
               <Fact label={t('detail.distances')} value={lang === 'en' ? race.distances.map(DIST_TEXT.en).join(', ') : race.distances.join(', ')} />
+              {souvenir && (
+                <div className="col-span-2 rounded-box bg-surface px-4 py-3">
+                  <dt className="text-[13px] text-ink-3">{t('detail.souvenir')}</dt>
+                  {souvenir.kind === 'listed' ? (
+                    <>
+                      <dd className="mt-1 text-[17px] leading-7 font-semibold text-ink [overflow-wrap:anywhere]">{souvenir.text}</dd>
+                      {safeUrl(souvenir.source) && (
+                        <dd className="mt-1">
+                          <a
+                            href={safeUrl(souvenir.source)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-block py-2 -my-2 text-[13px] text-ink-3 underline underline-offset-2 hover:text-ink hover:no-underline"
+                          >
+                            {t('detail.souvenirSource')}
+                          </a>
+                        </dd>
+                      )}
+                    </>
+                  ) : (
+                    <dd className="mt-1 text-[15px] leading-7 text-ink-2">{t('detail.souvenirNone')}</dd>
+                  )}
+                </div>
+              )}
               {trail ? (
                 <Fact
                   label={t('detail.gain')}
@@ -561,7 +597,7 @@ function RaceDetailView({
                   num
                 />
               ) : (
-                <Fact label={t('detail.course')} value={race.course ? COURSE_TEXT[lang][race.course] : '-'} />
+                <Fact label={t('detail.course')} value={race.course ? COURSE_TEXT[lang][race.course] : pending ? '…' : '-'} />
               )}
               <Fact label={t('detail.field')} value={race.field_size ? t('detail.fieldN', { n: fmtNumber(race.field_size, lang) }) : '-'} num />
               <Fact
@@ -569,7 +605,7 @@ function RaceDetailView({
                 value={race.flight_hours != null ? t('detail.flight', { n: race.flight_hours }) : '-'}
                 num
               />
-              <Fact label={t('detail.verified')} value={race.last_verified} num />
+              <Fact label={t('detail.verified')} value={pending ? '…' : race.last_verified} num />
             </dl>
 
             {note && (
@@ -582,6 +618,7 @@ function RaceDetailView({
               {/* 휴대폰에서는 아래 고정 줄에 있다 — 여기는 640px 부터 */}
               <a
                 href={safeUrl(race.official_url)}
+                {...officialBusy}
                 onClick={() => track('official_click', { race_id: race.id, search: isSearchLink(race.official_url) })}
                 target="_blank"
                 rel="noreferrer"
@@ -676,6 +713,7 @@ function RaceDetailView({
         <div className="flex items-stretch gap-2">
           <a
             href={safeUrl(race.official_url)}
+            {...officialBusy}
             onClick={() => track('official_click', { race_id: race.id, search: isSearchLink(race.official_url) })}
             target="_blank"
             rel="noreferrer"

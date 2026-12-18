@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
 import { initAnalytics } from './lib/analytics';
+import { initSwCache } from './lib/swCache';
 import { PRIVACY_PATH } from './lib/policy';
 import { LangProvider, applyLang, initialLang, stripLang } from './i18n';
 
@@ -16,6 +17,8 @@ const lang = initialLang();
 applyLang(lang);
 
 initAnalytics();
+// 다시 올 때 저장본으로 바로 띄우기 (public/sw.js)
+initSwCache();
 
 // 처리방침은 App 바깥에서 따로 그린다 (App 의 hooks 를 건드리지 않게, 본문은 그 페이지에서만 받는다). 약관은 정적 페이지 scripts/terms.mjs
 const path = stripLang(location.pathname).replace(/(.)\/+$/, '$1');

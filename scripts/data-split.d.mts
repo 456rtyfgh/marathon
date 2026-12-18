@@ -17,12 +17,20 @@ export interface Split {
   list: { _notice: Notice; generated_at?: string; races: Row[] };
   full: Snapshot & { _notice: Notice };
   listJson: string;
+  souvJson: string;
   fullJson: string;
   listPath: string;
+  souvPath: string;
   fullPath: string;
 }
 export const LIST_FIELDS: string[];
 export const DETAIL_FIELDS: string[];
+export const SOUVENIR_FIELDS: string[];
 export function splitData(snap: Snapshot): Split;
 export function readSplit(): Split;
-export function writeSplit(distDir: string): { listPath: string; fullPath: string };
+export function writeSplit(distDir: string): { listPath: string; souvPath: string; fullPath: string; partsBase: string; shards: number; partFiles: number };
+export const SHARDS: number;
+export function shardOf(id: string): number;
+export function partsBase(fullPath: string): string;
+export function areaKeyOf(r: Row): string | null;
+export function buildParts(snap: Snapshot): Record<string, string>;
