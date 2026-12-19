@@ -20,6 +20,7 @@ function devData(): Plugin {
           res.end(body);
         };
         if (/^\/d\/[0-9a-f]{16}\.json$/.test(path)) return send(200, readSplit().listJson);
+        if (/^\/d\/v-[0-9a-f]{16}\.json$/.test(path)) return send(200, readSplit().souvJson);
         const m = path.match(/^\/r\/([a-z0-9-]{2,40})\.json$/);
         if (!m) return next();
         const { full } = readSplit();
@@ -43,5 +44,5 @@ function devData(): Plugin {
 export default defineConfig({
   plugins: [react(), tailwindcss(), devData()],
   // 목록 파일 주소 (빌드마다 내용 해시로 바뀐다 — scripts/data-split.mjs)
-  define: { __DATA_LIST_URL__: JSON.stringify(readSplit().listPath) },
+  define: { __DATA_LIST_URL__: JSON.stringify(readSplit().listPath), __DATA_SOUV_URL__: JSON.stringify(readSplit().souvPath) },
 });

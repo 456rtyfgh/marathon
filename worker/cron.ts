@@ -5,11 +5,14 @@
  *  - 12:17 KST 에는 알림 메일 한 번 더 — 아침에 잠깐 실패한 것만 나간다 (보낸 것은 DB 기록으로 건너뜀)
  *  - 같은 때에 휴대폰 알림도 (worker/alerts/pushRun.ts — 같은 dueAlerts, channel 'push'). 메일과 따로 돌아
  *    한쪽이 실패해도 다른 쪽은 나간다. VAPID 비밀값이 없으면 푸시는 건너뛴다
+ *  - 같은 때에 일정 발표·변경 알림도 (worker/alerts/scheduleAlerts.ts — race_changes, 메일+푸시). 날짜 알림 메일이 끝난 뒤
+ *    시작한다(하루 메일 한도를 같이 쓰므로). 날짜 알림이 실패해도 나간다
  */
 import { keepalive, type DbEnv } from './keepalive';
 import { sendAlertEmails, type EmailEnv } from './alerts/email';
 import { shouldKeepalive, shouldSendAlerts } from './alerts/schedule';
 import { sendAlertPushes, type PushRunEnv } from './alerts/pushRun';
+import { sendScheduleAlerts } from './alerts/scheduleAlerts';
 
 type CronEnv = DbEnv & Partial<EmailEnv> & Partial<PushRunEnv>;
 
@@ -24,17 +27,25 @@ export default {
       );
     }
     if (shouldSendAlerts(event.cron, event.scheduledTime ?? Date.now())) {
-      ctx.waitUntil(
-        sendAlertEmails(env as EmailEnv).catch((e) => {
-          console.error('[alerts] 실행 실패:', e instanceof Error ? e.message : 'error');
-          throw e;
-        }),
-      );
+      const mails = sendAlertEmails(env as EmailEnv).catch((e) => {
+        console.error('[alerts] 실행 실패:', e instanceof Error ? e.message : 'error');
+        throw e;
+      });
+      ctx.waitUntil(mails);
       ctx.waitUntil(
         sendAlertPushes(env).catch((e) => {
           console.error('[push] 실행 실패:', e instanceof Error ? e.message : 'error');
           throw e;
         }),
+      );
+      ctx.waitUntil(
+        mails
+          .catch(() => undefined)
+          .then(() => sendScheduleAlerts(env))
+          .catch((e) => {
+            console.error('[schedule] 실행 실패:', e instanceof Error ? e.message : 'error');
+            throw e;
+          }),
       );
     }
   },

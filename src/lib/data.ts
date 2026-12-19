@@ -40,19 +40,21 @@ const withTimeout = <T,>(p: Promise<T>, ms: number) =>
  * 받는다. 공식 링크·메모·여행사 패키지·경비 같은 상세는 대회를 열 때 fetchRaceDetail 로 하나씩 받는다.
  * 후기 별점만 DB 에서 가볍게 따로 받는다. live=true (관리자 저장 직후 등) 면 DB 에서 바로 읽는다(전체 필드).
  */
-export async function loadDataset(opts: { live?: boolean } = {}): Promise<Dataset> {
+export async function loadDataset(opts: { live?: boolean; onRatings?: (r: RaceRating[]) => void } = {}): Promise<Dataset> {
   if (opts.live && supabase) {
     const d = await withTimeout(loadRemote(), 8000).catch(() => null);
     if (d) return d;
   }
   try {
-    const [res, ratings] = await Promise.all([
-      withTimeout(fetch(__DATA_LIST_URL__), 8000),
-      withTimeout(loadRatings(), 3000).catch(() => [] as RaceRating[]),
-    ]);
+    const ratingsP = withTimeout(loadRatings(), 3000).catch(() => [] as RaceRating[]);
+    // onRatings 가 있으면 별점·조회 수(DB)를 기다리지 않고 목록부터 돌려준다 — 목록이 DB 왕복만큼 늦게 뜨지 않게
+    const [res, ratings] = await Promise.all([withTimeout(fetch(__DATA_LIST_URL__), 8000), opts.onRatings ? [] : ratingsP]);
     if (res.ok) {
       const j = (await res.json()) as { races?: Race[] };
-      if (j.races?.length) return { races: j.races, agencies: [], packages: [], costs: [], ratings, source: 'static' };
+      if (j.races?.length) {
+        if (opts.onRatings) ratingsP.then(opts.onRatings);
+        return { races: j.races, agencies: [], packages: [], costs: [], ratings, source: 'static' };
+      }
     }
   } catch {
     /* 아래 DB 로 */
@@ -62,6 +64,29 @@ export async function loadDataset(opts: { live?: boolean } = {}): Promise<Datase
     if (d) return d;
   }
   return emptyDataset();
+}
+
+/**
+ * 기념품 글(검색 색인용)을 목록 대회에 채워 넣는다. 목록 파일에서 따로 뺀 파일(/d/v-<hash>.json)이라 목록을 그린 뒤에 받는다.
+ * 대회 객체를 그 자리에서 고친다(목록·정렬은 그대로라 다시 그릴 필요가 없다). 채운 대회 수를 돌려준다. 실패하면 0.
+ */
+export async function loadSouvenirs(races: Race[]): Promise<number> {
+  try {
+    const res = await withTimeout(fetch(__DATA_SOUV_URL__), 15000);
+    if (!res.ok) return 0;
+    const j = (await res.json()) as { souvenirs?: Record<string, [string | null, string | null, string | null]> };
+    const m = j.souvenirs ?? {};
+    let n = 0;
+    for (const r of races) {
+      const v = m[r.id];
+      if (!v) continue;
+      Object.assign(r, { souvenir_status: v[0], souvenir_ko: v[1], souvenir_en: v[2] });
+      n++;
+    }
+    return n;
+  } catch {
+    return 0;
+  }
 }
 
 /** 별점 + 조회·저장 수. 새 함수가 아직 없으면 별점만 받는다. */
@@ -84,7 +109,23 @@ async function loadRatings(): Promise<RaceRating[]> {
  * 대회 하나의 상세(전체 필드 + 그 대회 패키지·여행사, 그 나라 경비 기준).
  * 워커의 /r/<id>.json → 실패하면 DB 직접 → 둘 다 실패하면 throw.
  */
-export async function fetchRaceDetail(id: string): Promise<RaceDetailData> {
+/** 이번 방문에서 받은(받는 중인) 상세 — 같은 대회를 다시 열거나, 누르기 시작할 때 미리 받은 것을 그대로 쓴다 */
+const detailCache = new Map<string, Promise<RaceDetailData>>();
+export function fetchRaceDetail(id: string): Promise<RaceDetailData> {
+  let p = detailCache.get(id);
+  if (!p) {
+    p = fetchRaceDetailNow(id);
+    detailCache.set(id, p);
+    p.catch(() => detailCache.delete(id));
+  }
+  return p;
+}
+/** 목록 줄을 누르기 시작할 때(손가락이 닿거나 마우스를 누를 때) 미리 받기 — 결과는 버린다 */
+export function prefetchRaceDetail(id: string) {
+  fetchRaceDetail(id).catch(() => {});
+}
+
+async function fetchRaceDetailNow(id: string): Promise<RaceDetailData> {
   try {
     const res = await withTimeout(fetch(`/r/${encodeURIComponent(id)}.json`), 8000);
     if (res.ok) {
@@ -359,6 +400,13 @@ export async function adminListMembers(): Promise<Member[]> {
   const { data, error } = await supabase.rpc('admin_list_members');
   if (error) throw new Error(error.message);
   return (data ?? []) as Member[];
+}
+
+export async function adminMemberCounts(): Promise<{ total: number; unconfirmed: number; new7d: number }> {
+  if (!supabase) throw new Error('Supabase가 연결되지 않았습니다.');
+  const { data, error } = await supabase.rpc('admin_member_counts');
+  if (error) throw new Error(error.message);
+  return data as { total: number; unconfirmed: number; new7d: number };
 }
 
 export async function adminConfirmMember(id: string) {

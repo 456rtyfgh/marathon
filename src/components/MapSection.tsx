@@ -3,6 +3,7 @@ import { Check, MapTrifold } from '@phosphor-icons/react';
 import type { Race, Region } from '../lib/types';
 import { REGIONS } from '../lib/types';
 import { isDomestic } from '../lib/util';
+import GuChips, { type GuChip } from './GuChips';
 import { PROVINCES, placeOf } from '../lib/places';
 import { SUBREGIONS, SUBREGION_NAME, isSubCountry, isSubregionId, subCountryOf, subOf, type SubCountry } from '../lib/subregions';
 import { EAST_ASIA, EAST_ASIA_ENTRY, countryRegion } from '../lib/geo';
@@ -51,6 +52,9 @@ function MapSection({
   places,
   onPlaces,
   onScope,
+  guChips,
+  guPick,
+  onGuPick,
 }: {
   scope: Scope;
   /** 지난 대회를 뺀 전체. 국내/해외 거르기는 여기서 */
@@ -61,6 +65,10 @@ function MapSection({
   places: string[];
   onPlaces: (ids: string[]) => void;
   onScope: (s: Scope) => void;
+  /** 시·도를 딱 하나 골랐을 때 그 시·도의 시·군·구 칩 (아니면 빈 목록) */
+  guChips: GuChip[];
+  guPick: string | null;
+  onGuPick: (gu: string | null) => void;
 }) {
   const { lang, t } = useLang();
   // 지도는 기본으로 펼쳐 둔다 (접어 두면 다음 방문에도 접힌 채로)
@@ -339,6 +347,8 @@ function MapSection({
                 </Chip>
               ))}
       </div>
+
+      {scope === 'kr' && <GuChips chips={guChips} pick={guPick} onPick={onGuPick} className="mt-1" />}
 
       {zoneIds.length > 1 && (
         <div className="-mx-4 mt-2 flex items-center gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:-mx-6 sm:px-6 lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0 [&>button]:shrink-0 [&>button]:whitespace-nowrap">

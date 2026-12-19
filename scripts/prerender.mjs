@@ -25,16 +25,9 @@ const defaults = byRaceDate(
 const defaultIds = new Set(defaults.map((r) => r.id));
 /** 구조화 데이터 ItemList 순서: 기본 목록 → 나머지 다가오는 대회(날짜순) */
 const ldOrder = [...defaults, ...upcoming.filter((r) => !defaultIds.has(r.id))].slice(0, 100);
-const byMonth = new Map();
-for (const r of upcoming) {
-  const k = r.race_date.slice(0, 7);
-  byMonth.set(k, [...(byMonth.get(k) ?? []), r]);
-}
-// 월별 목록: 첫 240개는 접수 정보까지, 나머지는 이름·날짜만 (HTML 크기를 줄이되 모든 대회로 가는 링크는 남긴다)
-// 기본 목록(defaults)은 늘 접수 정보까지 (full=true, 240 세기에 넣지 않는다)
-const FULL = 240;
-let n = 0;
-const item = (r, full = n++ < FULL) => {
+// 첫 화면에는 '지금 접수 중인 국내' 목록과 월·나라·주제·지역 목록 페이지 링크만 둔다 (2026-12-13, 첫 화면 속도).
+// 예전엔 모든 대회를 월별로 다 넣어 HTML 이 830KB(압축 220KB)였다. 모든 대회 링크는 월별 목록 페이지(/m/…)와 sitemap 에 있다.
+const item = (r, full = true) => {
   const entry = full
     ? [ENTRY[r.entry_type], r.entry_opens && `접수 ${fmt(r.entry_opens)}부터`, r.entry_closes && `${fmt(r.entry_closes)}까지`].filter(Boolean).join(' ')
     : '';
@@ -62,7 +55,6 @@ const html = `<main class="seo-pre" style="max-width:72rem;margin:0 auto;padding
 <p>국내 ${kr}개, 해외 ${upcoming.length - kr}개 마라톤·트레일러닝 대회의 날짜, 접수 시작·마감일, 추첨·선착순 여부, 참가비, 여행사 패키지와 예상 경비를 모았습니다. 서울마라톤, 춘천마라톤, JTBC 서울마라톤, 도쿄·오사카·보스턴·뉴욕·베를린·런던 마라톤 일정을 한눈에 확인하세요.</p>
 <section aria-label="지금 접수 중인 국내 마라톤"><h2>지금 접수 중인 국내 마라톤</h2><ul>${defaults.map((r) => item(r, true)).join('')}</ul></section>
 ${nav}
-${[...byMonth.entries()].map(([ym, rs]) => `<h2><a href="${monthPath(ym)}">${monthLabel(ym)} 마라톤 일정</a></h2><ul>${rs.map((r) => item(r)).join('')}</ul>`).join('\n')}
 ${noticeHtml('ko')}
 </main>`;
 
@@ -113,7 +105,7 @@ page = page.replace('<div id="root"></div>', `<div id="root">${html}</div>`);
 // id 로 표시: 대회 페이지(worker/site.ts)는 이 홈 목록 구조화 데이터를 지운다
 page = page.replace('</head>', `${bingMeta}${preloads.join('\n')}\n${ldJson(ld).replace('<script ', '<script id="ld-itemlist" ')}\n</head>`);
 writeFileSync(dist, page);
-console.log(`prerender: 대회 ${upcoming.length}개 링크(접수 정보 ${Math.min(FULL, upcoming.length)}개), 미리 받기·연결 ${preloads.length}개`);
+console.log(`prerender: 첫 화면 목록 ${defaults.length}개, 미리 받기·연결 ${preloads.length}개`);
 console.log(`prerender: 첫 화면 기본 목록(국내·접수 중·대회 날짜순) ${defaults.length}개`);
 
 // ── 영어 첫 화면 dist/en/index.html: 빌드된 index.html 복사본에서 머리말·구조화 데이터·미리 그린 목록만 영어로 (같은 JS·CSS) ──
@@ -125,8 +117,7 @@ const OG_DESC_EN = 'Entry types and registration windows for marathons in Korea 
 const KEYWORDS_EN =
   'marathon calendar, marathon schedule, marathon race dates, 2026 marathons, 2027 marathon calendar, marathon registration, marathons in Korea, marathons in Japan, half marathon schedule, 10k races, Tokyo Marathon lottery, Boston Marathon, Chuncheon Marathon, Seoul Marathon, JTBC Seoul Marathon';
 
-let m = 0;
-const itemEn = (r, full = m++ < FULL) => {
+const itemEn = (r, full = true) => {
   const entry = full ? entryEn(r) : '';
   return `<li>${isCancelled(r) ? '[Cancelled] ' : ''}<a href="${enPath(`/r/${esc(r.id)}`)}">${esc(raceNameEn(r))}</a> — ${fmtEn(r.race_date)}, ${esc(whereEn(r))}${entry ? `, ${esc(entry)}` : ''}</li>`;
 };
@@ -152,7 +143,6 @@ const htmlEn = `<main class="seo-pre" style="max-width:72rem;margin:0 auto;paddi
 <p>Race dates, registration open and close dates, lottery or first-come entry, entry fees, tour packages and estimated costs for ${kr.toLocaleString('en-US')} races in Korea and ${(upcoming.length - kr).toLocaleString('en-US')} abroad, marathons and trail races alike. See Seoul, Chuncheon, JTBC Seoul, Tokyo, Osaka, Boston, New York, Berlin and London marathon dates at a glance.</p>
 <section aria-label="Open for Registration in Korea"><h2>Open for Registration in Korea</h2><ul>${defaults.map((r) => itemEn(r, true)).join('')}</ul></section>
 ${navEn}
-${[...byMonth.entries()].map(([ym, rs]) => `<h2><a href="${enPath(monthPath(ym))}">${monthLabelEn(ym)} Marathons</a></h2><ul>${rs.map((r) => itemEn(r)).join('')}</ul>`).join('\n')}
 ${noticeHtml('en')}
 </main>`;
 const ldEn = {
